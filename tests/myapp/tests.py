@@ -3911,6 +3911,19 @@ class FormTests(TestCase):
             "---" * 100 + " test",
         )
 
+    def test_move_node_form_tree_order(self):
+        z = Category.objects.create(name="z")
+        Category.objects.create(name="a", parent=z)
+        node = Category.objects.create(name="m")
+        form = MoveNodeForm(
+            node,
+            valid_targets=Category.objects.exclude(pk=node.pk).order_by("name"),
+        )
+        self.assertEqual(
+            [label for value, label in form.fields["target"].choices][1:],
+            [" z", "--- a"],
+        )
+
     def test_move_node_form_invalid_move(self):
         a = Category.objects.create(name="a")
         b = Category.objects.create(name="b", parent=a)

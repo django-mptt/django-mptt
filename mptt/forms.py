@@ -140,7 +140,11 @@ class MoveNodeForm(forms.Form):
                     opts.right_attr + "__lte": getattr(node, opts.right_attr),
                 }
             )
-        self.fields["target"].queryset = valid_targets
+        # The labels are indented by level, keep tree order like
+        # TreeNodeChoiceField does.
+        self.fields["target"].queryset = valid_targets.order_by(
+            opts.tree_id_attr, opts.left_attr
+        )
         self.fields["target"].widget.attrs["size"] = target_select_size
         if level_indicator:
             self.fields["target"].level_indicator = level_indicator

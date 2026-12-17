@@ -65,6 +65,9 @@ Next version
 - ``{% full_tree_for_model %}`` raises ``TemplateSyntaxError`` for unknown
   or malformed model names as intended, instead of ``LookupError`` or
   ``ValueError``.
+- ``MoveNodeForm`` lists ``valid_targets`` in tree order, so the indented
+  labels match the tree also when the queryset is ordered differently
+  (#862).
 
 0.22 (2026-11-21)
 =================
