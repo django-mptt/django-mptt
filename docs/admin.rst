@@ -142,6 +142,23 @@ and JavaScript on top, so simply follow the official guide for
 `overriding admin templates`_.
 
 
+Validating moves
+----------------
+
+Moving a node needs the change permission on the node and on its new parent.
+Override ``move_node`` to check more or to do more work after the move. Raise
+``InvalidMove`` to reject a move; its message is shown to the user::
+
+    from mptt.exceptions import InvalidMove
+
+    class MyDraggableMPTTAdmin(DraggableMPTTAdmin):
+        def move_node(self, request, cut_item, pasted_on, position):
+            new_parent = pasted_on if position == "last-child" else pasted_on.parent
+            if new_parent and new_parent.is_locked:
+                raise InvalidMove("This node doesn't accept children.")
+            super().move_node(request, cut_item, pasted_on, position)
+
+
 Changing the indentation of nodes
 ---------------------------------
 

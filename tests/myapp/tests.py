@@ -3,6 +3,7 @@ import os
 import re
 import sys
 import unittest
+import unittest.mock
 import warnings
 
 import django
@@ -2853,6 +2854,58 @@ class DraggableMPTTAdminTestCase(TreeTestCase):
     def setUp(self):
         self.user = User.objects.create_superuser("admin", "test@example.com", "p")
         self.client.login(username=self.user.username, password="p")
+
+    def move(self, cut_item, pasted_on, position):
+        return self.client.post(
+            "/admin/myapp/person/",
+            {
+                "cmd": "move_node",
+                "cut_item": cut_item.pk,
+                "pasted_on": pasted_on.pk,
+                "position": position,
+            },
+        )
+
+    def test_move_node_needs_change_permission_on_new_parent(self):
+        p1 = Person.objects.create(name="Franz")
+        p2 = Person.objects.create(name="Fritz")
+        p3 = Person.objects.create(name="Hans", parent=p2)
+        model_admin = site._registry[Person]
+
+        def has_change_permission(request, obj=None):
+            return obj != p2
+
+        with unittest.mock.patch.object(
+            model_admin, "has_change_permission", has_change_permission
+        ):
+            for pasted_on, position in [(p2, "last-child"), (p3, "left")]:
+                with self.subTest(position=position):
+                    self.assertContains(
+                        self.move(p1, pasted_on, position), "FAIL, no permission."
+                    )
+            # Moving to the root level doesn't need a permission on a parent
+            self.assertContains(self.move(p3, p1, "right"), "OK, moved.")
+
+        p1.refresh_from_db()
+        p3.refresh_from_db()
+        self.assertIsNone(p1.parent)
+        self.assertIsNone(p3.parent)
+
+    def test_move_node_hook(self):
+        p1 = Person.objects.create(name="Franz")
+        p2 = Person.objects.create(name="Fritz")
+        model_admin = site._registry[Person]
+
+        def move_node(request, cut_item, pasted_on, position):
+            raise InvalidMove("Fritz doesn't take children.")
+
+        with unittest.mock.patch.object(model_admin, "move_node", move_node):
+            self.assertContains(self.move(p1, p2, "last-child"), "FAIL, invalid move.")
+
+        p1.refresh_from_db()
+        self.assertIsNone(p1.parent)
+        response = self.client.get("/admin/myapp/person/")
+        self.assertContains(response, "Fritz doesn&#x27;t take children.")
 
     def test_changelist(self):
         p1 = Person.objects.create(name="Franz")

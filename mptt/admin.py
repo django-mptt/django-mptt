@@ -225,6 +225,14 @@ class DraggableMPTTAdmin(MPTTModelAdmin):
         ]
         return [{"changed": {"fields": changed_fields}}]
 
+    def move_node(self, request, cut_item, pasted_on, position):
+        """
+        Move ``cut_item`` relative to ``pasted_on``. Override this to validate
+        moves (raise ``InvalidMove`` with a message for the user) or to do
+        additional work after moving. Runs inside a transaction.
+        """
+        self.model._tree_manager.move_node(cut_item, pasted_on, position)
+
     @transaction.atomic
     def _move_node(self, request):
         position = request.POST.get("position")
@@ -246,14 +254,22 @@ class DraggableMPTTAdmin(MPTTModelAdmin):
             )
             return http.HttpResponse("FAIL, invalid objects.")
 
-        if not self.has_change_permission(request, cut_item):
+        new_parent = (
+            pasted_on
+            if position == "last-child"
+            else getattr(pasted_on, self.model._mptt_meta.parent_attr)
+        )
+        if not self.has_change_permission(request, cut_item) or (
+            new_parent is not None
+            and not self.has_change_permission(request, new_parent)
+        ):
             self.message_user(request, _("No permission"), level=messages.ERROR)
             return http.HttpResponse("FAIL, no permission.")
 
         data_before_update = self.get_data_before_update(request, cut_item, pasted_on)
 
         try:
-            self.model._tree_manager.move_node(cut_item, pasted_on, position)
+            self.move_node(request, cut_item, pasted_on, position)
         except InvalidMove as e:
             self.message_user(request, "%s" % e, level=messages.ERROR)
             return http.HttpResponse("FAIL, invalid move.")

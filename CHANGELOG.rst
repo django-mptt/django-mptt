@@ -5,6 +5,12 @@ Change log
 Next version
 ============
 
+- ``DraggableMPTTAdmin`` now also requires the change permission on the new
+  parent when moving a node (this only matters with object permissions).
+- Added ``DraggableMPTTAdmin.move_node(request, cut_item, pasted_on,
+  position)``, which can be overridden to validate moves (raise
+  ``InvalidMove``) or to do more work after moving a node.
+
 0.22 (2026-11-21)
 =================
 
