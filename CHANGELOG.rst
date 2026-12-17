@@ -59,6 +59,9 @@ Next version
   to another tree, to the root level, or of a root node moved below another
   node: they kept their old ``tree_id``, so the rebuild at the end found
   them in neither tree. Each move inside the block now costs one more query.
+- ``TreeManager.move_node()`` inside ``delay_mptt_updates()`` no longer
+  ignores the position relative to a root node. ``save()`` saw the changed
+  parent and moved the node again, making it the last root node.
 
 0.22 (2026-11-21)
 =================

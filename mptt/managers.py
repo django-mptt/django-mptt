@@ -626,11 +626,18 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
                 node,
                 target,
                 position=position,
-                save=save,
+                save=False,
                 allow_existing_pk=True,
                 refresh_target=refresh_target,
             )
             self._move_descendants_to_tree(node, getattr(node, self.tree_id_attr))
+            # The node has its new place already. Without this, save() would
+            # see a changed parent and move it again to the default position.
+            node._mptt_cached_fields[self.parent_attr] = (
+                node._mptt_meta.get_raw_field_value(node, self.parent_attr)
+            )
+            if save:
+                node.save()
             return node
         else:
             if target is None:

@@ -1297,6 +1297,17 @@ class DelayedUpdatesSubtreeMoveTestCase(TreeTestCase):
         self.assertEqual([n.name for n in a.get_descendants()], ["a1", "a11"])
         self.assertEqual([n.name for n in Genre.objects.root_nodes()], ["b", "c"])
 
+    def test_move_subtree_next_to_root(self):
+        with Genre.objects.delay_mptt_updates():
+            a1 = Genre.objects.get(name="a1")
+            Genre.objects.move_node(a1, Genre.objects.get(name="a"), "left")
+        self.assertValidTree()
+        self.assertEqual(
+            [n.name for n in Genre.objects.root_nodes()], ["a1", "a", "b", "c"]
+        )
+        a1 = Genre.objects.get(name="a1")
+        self.assertEqual([n.name for n in a1.get_descendants()], ["a11"])
+
 
 class OrderedInsertionSortingTestCase(TestCase):
     def test_insert_unordered_stuff(self):
