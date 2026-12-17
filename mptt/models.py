@@ -565,7 +565,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
 
             qs = qs.order_by(order_by)
 
-        if hasattr(self, "_mptt_use_cached_ancestors"):
+        if getattr(self, "_mptt_use_cached_ancestors", False):
             # Called during or after a `recursetree` tag.
             # There should be cached parents up to level 0.
             # So we can use them to avoid doing a query at all.
@@ -578,7 +578,8 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                 ancestors.append(p)
                 p = getattr(p, opts.parent_attr)
 
-            ancestors.reverse()
+            if not ascending:
+                ancestors.reverse()
             qs._result_cache = ancestors
 
         return qs

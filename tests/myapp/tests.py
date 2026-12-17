@@ -1845,6 +1845,21 @@ class CacheTreeChildrenTestCase(TreeTestCase):
                     (grandchild,) = child.get_children()
                     self.assertEqual(grandchild.name, "g" + child.name[1:])
 
+    def test_cached_ancestors_ordering(self):
+        roots = cache_tree_children(Category.objects.all())
+        cached = roots[0].get_children()[0].get_children()[0]
+        wii_games = Category.objects.get(pk=cached.pk)
+        expected = list(wii_games.get_ancestors(ascending=True))
+        self.assertEqual(len(expected), 2)
+
+        with self.assertNumQueries(0):
+            self.assertEqual(list(cached.get_ancestors(ascending=True)), expected)
+            self.assertEqual(list(cached.get_ancestors()), expected[::-1])
+            self.assertEqual(
+                list(cached.get_ancestors(ascending=True, include_self=True)),
+                [wii_games, *expected],
+            )
+
 
 class RecurseTreeTestCase(TreeTestCase):
     """

@@ -25,6 +25,10 @@ Next version
   crashed for models with custom ``tree_id_attr`` or ``left_attr`` names.
 - ``MoveNodeForm.save()`` raised a ``TypeError`` instead of re-raising
   ``InvalidMove`` with the error added to the form.
+- ``MPTTModel.get_ancestors(ascending=True)`` returned the root first for
+  nodes from ``get_cached_trees()``, ``cache_tree_children`` or
+  ``recursetree``. The cached ancestors are also only used now when the
+  cached trees start at the root level.
 
 0.22 (2026-11-21)
 =================
