@@ -40,6 +40,11 @@ Next version
 - ``order_insertion_by`` no longer appends a node as the last child when the
   parent instance passed in is stale and doesn't know about its children
   yet. This costs one query when inserting the first child of a parent.
+- ``TreeRelatedFieldListFilter`` matched the wrong rows on Django 5.0 and
+  newer when a descendant's id had more than one digit, ignored
+  ``to_field`` foreign keys when filtering by hierarchy, and crashed with a
+  server error for unknown or invalid ids instead of showing Django's
+  invalid lookup message.
 
 0.22 (2026-11-21)
 =================

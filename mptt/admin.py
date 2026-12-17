@@ -9,10 +9,12 @@ from django.contrib.admin import RelatedFieldListFilter
 from django.contrib.admin.actions import delete_selected
 from django.contrib.admin.models import CHANGE, DELETION, LogEntry
 from django.contrib.admin.options import (
+    IncorrectLookupParameters,
     ModelAdmin,
     get_content_type_for_model,
 )
 from django.contrib.admin.utils import get_model_from_relation
+from django.core.exceptions import ValidationError
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import IntegrityError, transaction
 from django.db.models.fields.related import ForeignObjectRel, ManyToManyField
@@ -387,16 +389,22 @@ class TreeRelatedFieldListFilter(RelatedFieldListFilter):
     # lookup name 'inhierarchy'
     def queryset(self, request, queryset):
         if self.lookup_val:
-            other_model = self.other_model.objects.get(
-                **{self.rel_name: self.lookup_val}
-            )
-            other_models = other_model.get_descendants(True)
-            del self.used_parameters[self.changed_lookup_kwarg]
-            self.used_parameters.update(
-                {
-                    f"{self.field_path}__{self.rel_name}__in": [
-                        str(pk) for pk in other_models.values_list("pk", flat=True)
-                    ]
+            try:
+                other_model = self.other_model._default_manager.get(
+                    **{self.rel_name: self.lookup_val}
+                )
+            except (
+                self.other_model.DoesNotExist,
+                ValueError,
+                ValidationError,
+            ) as e:
+                raise IncorrectLookupParameters(e) from e
+            self.used_parameters.pop(self.changed_lookup_kwarg, None)
+            queryset = queryset.filter(
+                **{
+                    f"{self.field_path}__{self.rel_name}__in": other_model.get_descendants(
+                        include_self=True
+                    ).values_list(self.rel_name, flat=True)
                 }
             )
         return super().queryset(request, queryset)

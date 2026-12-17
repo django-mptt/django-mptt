@@ -9,6 +9,7 @@ import warnings
 import django
 from django.apps import apps
 from django.contrib.admin import ModelAdmin, site
+from django.contrib.admin.options import IncorrectLookupParameters
 from django.contrib.admin.views.main import ChangeList
 from django.contrib.auth.models import Group, User
 from django.db.models import Index, ProtectedError, Q, RestrictedError
@@ -3363,6 +3364,68 @@ class ListFiltersTests(TestCase):
         changelist = self.get_changelist(request, Category, modeladmin)
         queryset = changelist.get_queryset(request)
         self.assertEqual(queryset.count(), 0)
+
+    def filtered(self, model, modeladmin, params):
+        request = self.get_request("/", params)
+        changelist = self.get_changelist(request, model, modeladmin)
+        return list(changelist.get_queryset(request))
+
+    def test_inhierarchy_multi_digit_pk(self):
+        for i in range(12):
+            Category.objects.create(name=f"c{i}")
+        parent = Category.objects.create(name="parent")
+        child = Category.objects.create(name="child", parent=parent)
+        self.assertGreaterEqual(child.pk, 10)
+        book = Book.objects.create(name="in", fk=child)
+        # Books in categories whose pk is one of the digits of child.pk
+        for digit in {int(d) for d in str(child.pk)} - {0}:
+            if Category.objects.filter(pk=digit).exists():
+                Book.objects.create(name=f"out{digit}", fk_id=digit)
+
+        self.assertEqual(
+            self.filtered(
+                Book, BookAdmin(Book, site), {"fk__id__inhierarchy": parent.pk}
+            ),
+            [book],
+        )
+
+    def test_inhierarchy_unknown_value(self):
+        modeladmin = BookAdmin(Book, site)
+        for value in ("999999", "abc"):
+            with (
+                self.subTest(value=value),
+                self.assertRaises(IncorrectLookupParameters),
+            ):
+                self.filtered(Book, modeladmin, {"fk__id__inhierarchy": value})
+
+    def test_inhierarchy_to_field(self):
+        class ItemAdmin(ModelAdmin):
+            list_filter = (("category_fk", TreeRelatedFieldListFilter),)
+            ordering = ("id",)
+
+        for category in (
+            self.parent_category,
+            self.child_category1,
+            self.child_category2,
+            self.simple_category,
+        ):
+            category.category_uuid = f"uuid-{category.pk}"
+            category.save()
+        in_child = Item.objects.create(name="in", category_fk=self.child_category1)
+        in_parent = Item.objects.create(name="in", category_fk=self.parent_category)
+        Item.objects.create(name="out", category_fk=self.simple_category)
+
+        self.assertEqual(
+            self.filtered(
+                Item,
+                ItemAdmin(Item, site),
+                {
+                    "category_fk__category_uuid__inhierarchy": "uuid-%s"
+                    % self.parent_category.pk
+                },
+            ),
+            [in_child, in_parent],
+        )
 
 
 class UUIDPrimaryKey(TreeTestCase):
