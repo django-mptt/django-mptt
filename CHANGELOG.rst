@@ -71,6 +71,8 @@ Next version
 - ``{% drilldown_tree_for_node %}`` raises ``TemplateSyntaxError`` for four
   or nine arguments without ``all_descendants`` as the fourth argument
   instead of silently ignoring the arguments (#863).
+- ``delay_mptt_updates()`` no longer rebuilds an extra tree after a root
+  node was moved below another node (#864).
 
 0.22 (2026-11-21)
 =================

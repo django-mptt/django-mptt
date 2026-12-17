@@ -528,7 +528,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             return
 
         if num_inserted < 0:
-            deleted = range(tree_id + num_inserted, -num_inserted)
+            deleted = range(tree_id + num_inserted, tree_id)
             changes.difference_update(deleted)
         new_changes = {(t + num_inserted if t >= tree_id else t) for t in changes}
         cls._threadlocal.mptt_delayed_tree_changes = new_changes

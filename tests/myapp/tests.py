@@ -1309,6 +1309,26 @@ class DelayedUpdatesSubtreeMoveTestCase(TreeTestCase):
         self.assertEqual([n.name for n in a1.get_descendants()], ["a11"])
 
 
+class TrackTreeInsertionsTestCase(TreeTestCase):
+    def tracked(self):
+        return Genre._mptt_tracking_base._threadlocal.mptt_delayed_tree_changes
+
+    def test_collapsed_tree_is_forgotten(self):
+        with Genre.objects.delay_mptt_updates():
+            Genre._mptt_track_tree_modified(2)
+            Genre._mptt_track_tree_modified(5)
+            # Tree 2 was collapsed, the trees after it move down by one.
+            Genre._mptt_track_tree_insertions(3, -1)
+            self.assertEqual(self.tracked(), {4})
+
+    def test_inserted_trees_shift_tracked_ids(self):
+        with Genre.objects.delay_mptt_updates():
+            Genre._mptt_track_tree_modified(1)
+            Genre._mptt_track_tree_modified(3)
+            Genre._mptt_track_tree_insertions(2, 2)
+            self.assertEqual(self.tracked(), {1, 5})
+
+
 class OrderedInsertionSortingTestCase(TestCase):
     def test_insert_unordered_stuff(self):
         root = OrderedInsertion.objects.create(name="")
