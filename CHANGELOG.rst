@@ -5,6 +5,9 @@ Change log
 Next version
 ============
 
+0.23 (unreleased)
+=================
+
 - ``DraggableMPTTAdmin`` now also requires the change permission on the new
   parent when moving a node (this only matters with object permissions).
 - Added ``DraggableMPTTAdmin.move_node(request, cut_item, pasted_on,
@@ -12,6 +15,11 @@ Next version
   ``InvalidMove``) or to do more work after moving a node.
 - ``DraggableMPTTAdmin``'s JavaScript uses ``.on()`` and ``.off()`` instead of
   ``.bind()`` and ``.unbind()``, which jQuery 4 removes.
+- ``DraggableMPTTAdmin``'s JavaScript now ends a drag on every mouseup.
+  Releasing a drag handle before a drop target was found left the drag
+  running, so the next click anywhere moved the node. The Escape handler is
+  no longer added again on every drag, and other ``mousemove`` and
+  ``mouseup`` handlers on ``<body>`` are left alone.
 
 0.22 (2026-11-21)
 =================
