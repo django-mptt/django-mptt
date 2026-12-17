@@ -68,6 +68,9 @@ Next version
 - ``MoveNodeForm`` lists ``valid_targets`` in tree order, so the indented
   labels match the tree also when the queryset is ordered differently
   (#862).
+- ``{% drilldown_tree_for_node %}`` raises ``TemplateSyntaxError`` for four
+  or nine arguments without ``all_descendants`` as the fourth argument
+  instead of silently ignoring the arguments (#863).
 
 0.22 (2026-11-21)
 =================

@@ -219,9 +219,18 @@ def do_drilldown_tree_for_node(parser, token):
             cumulative=True,
             all_descendants=all_descendants,
         )
-    else:
+    elif len_bits == 4:
         return DrilldownTreeForNodeNode(
             bits[1], bits[3], all_descendants=all_descendants
+        )
+    else:
+        # Five or ten arguments are only valid with all_descendants as the
+        # fourth argument.
+        raise template.TemplateSyntaxError(
+            _(
+                "if %(count)s arguments are given, fourth argument to %(tag)s tag must be 'all_descendants'"
+            )
+            % {"count": len(bits) - 1, "tag": bits[0]}
         )
 
 

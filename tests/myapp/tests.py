@@ -2214,6 +2214,20 @@ class DrilldownTreeTestCase(TreeTestCase):
             .replace("\n", "")
         )
 
+    def test_malformed_arguments(self):
+        for arguments in (
+            "node as tree typo",
+            "node as tree cumulative count myapp.Game.genre in game_count all_descendants",
+        ):
+            with (
+                self.subTest(arguments=arguments),
+                self.assertRaises(TemplateSyntaxError),
+            ):
+                Template(
+                    "{%% load mptt_tags %%}{%% drilldown_tree_for_node %s %%}"
+                    % arguments
+                )
+
     def test_drilldown_html(self):
         for idx, genre in enumerate(Genre.objects.all()):
             for i in range(idx):
