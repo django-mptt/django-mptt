@@ -32,6 +32,8 @@ Next version
 - ``MPTTModel.delete()`` left a too large ``rght`` on the cached parent
   instance (and its cached ancestors) when the deleted node had
   descendants.
+- ``MPTTModel.save()`` no longer moves a node and sends ``node_moved`` when
+  an ``order_insertion_by`` field was deferred and is still unloaded.
 
 0.22 (2026-11-21)
 =================

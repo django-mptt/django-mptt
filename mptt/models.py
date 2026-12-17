@@ -980,10 +980,10 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
 
             if same_order and len(self._mptt_cached_fields) > 1:
                 for field_name, old_value in self._mptt_cached_fields.items():
-                    if (
-                        old_value is DeferredAttribute
-                        and field_name not in deferred_fields
-                    ):
+                    if old_value is DeferredAttribute:
+                        if self._meta.get_field(field_name).attname in deferred_fields:
+                            # Still deferred, so it hasn't been changed.
+                            continue
                         same_order = False
                         break
                     if old_value != opts.get_raw_field_value(self, field_name):

@@ -2862,6 +2862,30 @@ class DeferredAttributeTests(TreeTestCase):
 
         self.assertEqual(obj._mptt_cached_fields["name"], "a")
 
+    def test_deferred_field_saved_without_moving(self):
+        root = OrderedInsertion.objects.create(name="root")
+        a = OrderedInsertion.objects.create(name="a", parent=root)
+        b = OrderedInsertion.objects.create(name="b", parent=root)
+        # Children out of order_insertion_by order: b, a
+        b.move_to(a, "left")
+
+        moved = []
+
+        def receiver(instance, **kwargs):
+            moved.append(instance.pk)
+
+        a = OrderedInsertion.objects.defer("name").get(pk=a.pk)
+        node_moved.connect(receiver, sender=OrderedInsertion)
+        try:
+            a.save()
+        finally:
+            node_moved.disconnect(receiver, sender=OrderedInsertion)
+        self.assertEqual(moved, [])
+        self.assertEqual(
+            [n.name for n in OrderedInsertion.objects.get(pk=root.pk).get_children()],
+            ["b", "a"],
+        )
+
     def test_deferred_cached_field_change(self):
         obj = OrderedInsertion.objects.defer("name").get()
         self.assertEqual(obj._mptt_cached_fields["name"], DeferredAttribute)
