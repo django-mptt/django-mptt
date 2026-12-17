@@ -37,6 +37,9 @@ Next version
 - ``order_insertion_by`` with several fields ignored the later fields for
   nodes whose earlier field is ``NULL``: the filter compared the later
   siblings' field with ``False`` instead of ``IS NULL``.
+- ``order_insertion_by`` no longer appends a node as the last child when the
+  parent instance passed in is stale and doesn't know about its children
+  yet. This costs one query when inserting the first child of a parent.
 
 0.22 (2026-11-21)
 =================

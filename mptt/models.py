@@ -215,11 +215,9 @@ class MPTTOptions:
         Returns ``None`` if no suitable sibling can be found.
         """
         right_sibling = None
-        # Optimisation - if the parent doesn't have descendants,
-        # the node will always be its last child.
-        if self.order_insertion_by and (
-            parent is None or parent.get_descendant_count() > 0
-        ):
+        # The parent instance's left and right values may be stale (children
+        # added through another instance), so always ask the database.
+        if self.order_insertion_by:
             opts = node._mptt_meta
             order_by = opts.order_insertion_by[:]
             filters = self.insertion_target_filters(node, order_by)

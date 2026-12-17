@@ -1300,6 +1300,19 @@ class OrderedInsertionSortingTestCase(TestCase):
         self.assertEqual(names, ["b", "d", "f", "h"])
 
 
+class OrderedInsertionStaleParentTestCase(TreeTestCase):
+    def test_stale_parent(self):
+        root = OrderedInsertion.objects.create(name="root")
+        other_root = OrderedInsertion.objects.get(pk=root.pk)
+        OrderedInsertion.objects.create(name="b", parent=other_root)
+        # root's in-memory rght still says it has no children
+        OrderedInsertion.objects.create(name="a", parent=root)
+        self.assertEqual(
+            [n.name for n in OrderedInsertion.objects.get(pk=root.pk).get_children()],
+            ["a", "b"],
+        )
+
+
 class OrderedInsertionDelayedUpdatesTestCase(TreeTestCase):
     def setUp(self):
         self.c = OrderedInsertion.objects.create(name="c")
