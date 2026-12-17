@@ -524,8 +524,12 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             subquery_filters = {
                 rel_field: OuterRef(field_name),
             }
-        subquery = rel_model.objects.filter(**subquery_filters, **extra_filters).values(
-            "pk"
+        # Distinct: an object related to several nodes of a subtree (e.g.
+        # through a many-to-many field) counts once.
+        subquery = (
+            rel_model.objects.filter(**subquery_filters, **extra_filters)
+            .values("pk")
+            .distinct()
         )
         return queryset.annotate(**{count_attr: SQCount(subquery)})
 

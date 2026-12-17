@@ -4023,6 +4023,26 @@ class CustomParentAttrModelTestCase(TreeTestCase):
         )
 
 
+class AddRelatedCountDistinctTests(TreeTestCase):
+    def test_m2m_cumulative_counts_objects(self):
+        root = Category.objects.create(name="root")
+        c1 = Category.objects.create(name="c1", parent=root)
+        c2 = Category.objects.create(name="c2", parent=root)
+        book = Book.objects.create(name="b")
+        book.m2m.add(c1, c2)
+        Book.objects.create(name="other").m2m.add(c1)
+
+        for cumulative, expected in (
+            (True, [("root", 2), ("c1", 2), ("c2", 1)]),
+            (False, [("root", 0), ("c1", 2), ("c2", 1)]),
+        ):
+            with self.subTest(cumulative=cumulative):
+                qs = Category.objects.add_related_count(
+                    Category.objects.all(), Book, "m2m", "cnt", cumulative=cumulative
+                )
+                self.assertEqual([(c.name, c.cnt) for c in qs], expected)
+
+
 class CustomTreeAttrNamesTests(TreeTestCase):
     """Helpers must use the configured tree field names (``Node`` uses
     ``does``/``zis``/``work`` instead of ``lft``/``rght``/``tree_id``)."""

@@ -76,6 +76,10 @@ Next version
 - ``TreeManager.build_tree_nodes()`` with a root node as ``target`` and
   position ``left`` or ``right`` builds a new tree next to the target's
   instead of a second root node in the target's tree (#860).
+- ``TreeManager.add_related_count()`` counts each related object once.
+  With ``cumulative=True`` and a many-to-many field, an object linked to
+  several nodes of a subtree was counted once per link (#861). This also
+  changes the counts of ``{% drilldown_tree_for_node ... cumulative ... %}``.
 
 0.22 (2026-11-21)
 =================
