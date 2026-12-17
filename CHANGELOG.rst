@@ -73,6 +73,9 @@ Next version
   instead of silently ignoring the arguments (#863).
 - ``delay_mptt_updates()`` no longer rebuilds an extra tree after a root
   node was moved below another node (#864).
+- ``TreeManager.build_tree_nodes()`` with a root node as ``target`` and
+  position ``left`` or ``right`` builds a new tree next to the target's
+  instead of a second root node in the target's tree (#860).
 
 0.22 (2026-11-21)
 =================

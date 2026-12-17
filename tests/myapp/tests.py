@@ -3884,6 +3884,34 @@ class BulkLoadTests(TestCase):
         games.refresh_from_db()
         self.assertEqual((games.lft, games.rght), (9, 10))
 
+    def test_bulk_next_to_root(self):
+        for position, expected in (
+            ("left", ["Enterprise", "PC & Video Games", "Books"]),
+            ("right", ["PC & Video Games", "Enterprise", "Books"]),
+        ):
+            with self.subTest(position=position):
+                Category.objects.all().delete()
+                pc = Category.objects.create(name="PC & Video Games")
+                Category.objects.create(name="Games", parent=pc)
+                Category.objects.create(name="Books")
+                records = Category.objects.build_tree_nodes(
+                    {"name": "Enterprise"}, target=pc, position=position
+                )
+                Category.objects.bulk_create(records)
+                self.assertEqual(
+                    [c.name for c in Category.objects.root_nodes()], expected
+                )
+                self.assertEqual(
+                    [
+                        (c.tree_id, c.lft, c.rght, c.level)
+                        for c in Category.objects.root_nodes()
+                    ],
+                    [
+                        (i, 1, 4 if name == "PC & Video Games" else 2, 0)
+                        for i, name in enumerate(expected, start=1)
+                    ],
+                )
+
 
 class ModelMetaTests(TestCase):
     def test_get_user_field_names_with_not_concrete_fields(self):

@@ -871,9 +871,21 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             })
             MyModel.objects.bulk_create(records)
 
+        ``target`` and ``position`` work like in ``insert_node()``; with a
+        root node as target and ``left`` or ``right`` the records form a new
+        tree next to the target's.
         """
         opts = self.model._mptt_meta
-        if target:
+        if target and target.is_root_node() and position in ("left", "right"):
+            # A sibling of a root node is a new tree next to the target's.
+            tree_id = getattr(target, opts.tree_id_attr)
+            if position == "right":
+                tree_id += 1
+            self._create_tree_space(tree_id - 1)
+            target = None
+            cursor = 1
+            level = 0
+        elif target:
             tree_id = getattr(target, opts.tree_id_attr)
             if position in ("left", "right"):
                 level = getattr(target, opts.level_attr)
