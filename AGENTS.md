@@ -145,8 +145,10 @@ models, deliberately: projects rely on it to hide nodes.
 - **`save(using=...)`/`delete(using=...)` ignoring the specified DB (#685)** —
   `_get_connection()` always went through the router (returning "default").
   Fixed: `_get_connection()` now uses `self._db` when set; `save()`, `delete()`,
-  and `insert_at()` build a `db_manager()`-bound manager and use it for all
-  tree operations.
+  `insert_at()` and the instance read methods (`get_children()`,
+  `get_next_sibling()`, ...) use `MPTTModel._db_tree_manager`, the tree
+  manager bound to `self._state.db`. `TreeManager.move_node()` rebinds itself
+  to `node._state.db` when it has no `_db`.
 - **Refused deletes shifting the tree (#855)** — `delete()` closed the gap
   before Django's collector raised `ProtectedError`/`RestrictedError`. The
   gap close and `super().delete()` now run in one `transaction.atomic()`.

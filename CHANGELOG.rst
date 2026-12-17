@@ -49,6 +49,12 @@ Next version
   before deleting: it refuses when the user may not delete objects removed
   by cascade, and shows the confirmation page listing protected objects
   instead of failing with a ``ProtectedError``.
+- ``MPTTModel.move_to()`` and ``TreeManager.move_node()`` now run all
+  queries on the node's database. Before, part of the move went to the
+  default database and corrupted the trees in both. The instance methods
+  reading the tree (``get_children()``, ``get_descendants()``,
+  ``get_next_sibling()`` etc.) also query the instance's database now
+  instead of the default one.
 
 0.22 (2026-11-21)
 =================

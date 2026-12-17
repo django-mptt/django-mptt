@@ -665,6 +665,10 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         ``MPTTMeta.order_insertion_by``.  In most cases you should just
         move the node yourself by setting node.parent.
         """
+        if self._db is None and node._state.db:
+            # All raw SQL and ORM queries of the move have to go to the
+            # node's database, not to the router's default (#685).
+            return self.db_manager(node._state.db).move_node(node, target, position)
         if not self.tree_model._mptt_is_tracking:
             # The move calculations use the in-memory tree fields of both
             # nodes. If another move has happened since the instances were

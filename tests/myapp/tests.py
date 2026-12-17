@@ -3922,6 +3922,69 @@ class MultiDatabaseTests(TestCase):
         root.refresh_from_db(using="secondary")
         self.assertEqual(root._mpttfield("right"), 2)
 
+    def test_move_to_on_non_default_db(self):
+        def tree(using):
+            return [
+                (n.name, n.parent_id, n.tree_id, n.lft, n.rght, n.level)
+                for n in Category.objects.using(using).order_by("tree_id", "lft")
+            ]
+
+        for db in ("default", "secondary"):
+            a = Category(name="a")
+            a.save(using=db)
+            Category(name="a1", parent=a).save(using=db)
+            b = Category(name="b")
+            b.save(using=db)
+            Category(name="b1", parent=b).save(using=db)
+        before = tree("default")
+
+        a1 = Category.objects.using("secondary").get(name="a1")
+        a1.move_to(Category.objects.using("secondary").get(name="b1"), "last-child")
+        Category.objects.move_node(
+            Category.objects.using("secondary").get(name="b"),
+            Category.objects.using("secondary").get(name="a"),
+            "first-child",
+        )
+
+        self.assertEqual(tree("default"), before)
+        a_pk = Category.objects.using("secondary").get(name="a").pk
+        b_pk = Category.objects.using("secondary").get(name="b").pk
+        b1_pk = Category.objects.using("secondary").get(name="b1").pk
+        self.assertEqual(
+            tree("secondary"),
+            [
+                ("a", None, 1, 1, 8, 0),
+                ("b", a_pk, 1, 2, 7, 1),
+                ("b1", b_pk, 1, 3, 6, 2),
+                ("a1", b1_pk, 1, 4, 5, 3),
+            ],
+        )
+
+    def test_tree_reads_and_root_moves_on_non_default_db(self):
+        for db in ("default", "secondary"):
+            for name in ("a", "b", "c"):
+                Category(name=name).save(using=db)
+        a = Category.objects.using("secondary").get(name="a")
+        Category(name="a1", parent=a).save(using="secondary")
+        a.refresh_from_db()
+
+        self.assertEqual([n.name for n in a.get_children()], ["a1"])
+        self.assertEqual([n.name for n in a.get_descendants()], ["a1"])
+        self.assertEqual(a.get_next_sibling().name, "b")
+        a1 = a.get_children()[0]
+        self.assertEqual(a1._state.db, "secondary")
+        self.assertEqual(list(a1.get_ancestors()), [a])
+
+        c = Category.objects.using("secondary").get(name="c")
+        c.move_to(a, "right")
+        self.assertEqual(
+            [n.name for n in Category.objects.db_manager("secondary").root_nodes()],
+            ["a", "c", "b"],
+        )
+        self.assertEqual(
+            [n.name for n in Category.objects.root_nodes()], ["a", "b", "c"]
+        )
+
     def test_proxy_save_using_non_default_db(self):
         # Delegated tree operations of proxy models must keep the database.
         OrderedInsertion(name="b").save(using="default")
