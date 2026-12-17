@@ -34,6 +34,9 @@ Next version
   descendants.
 - ``MPTTModel.save()`` no longer moves a node and sends ``node_moved`` when
   an ``order_insertion_by`` field was deferred and is still unloaded.
+- ``order_insertion_by`` with several fields ignored the later fields for
+  nodes whose earlier field is ``NULL``: the filter compared the later
+  siblings' field with ``False`` instead of ``IS NULL``.
 
 0.22 (2026-11-21)
 =================

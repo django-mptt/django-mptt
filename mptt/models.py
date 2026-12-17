@@ -195,13 +195,14 @@ class MPTTOptions:
             if value is None:
                 # we have to use __isnull instead of __lt or __gt because __lt = Null is invalid
                 # depending on order, we need to find the first node where code is null or not null
-                value = filter_suffix == "__lt"
-                filter_suffix = "__isnull"
+                q = Q(**{field_name + "__isnull": filter_suffix == "__lt"})
+                equal = Q(**{field_name + "__isnull": True})
+            else:
+                q = Q(**{field_name + filter_suffix: value})
+                equal = Q(**{field_name: value})
 
-            q = Q(**{field_name + filter_suffix: value})
-
-            filters__append(reduce(and_, [Q(**{f: v}) for f, v in fields] + [q]))
-            fields__append((field_name, value))
+            filters__append(reduce(and_, [*fields, q]))
+            fields__append(equal)
         return reduce(or_, filters)
 
     def get_ordered_insertion_target(self, node, parent):

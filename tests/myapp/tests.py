@@ -45,6 +45,7 @@ from myapp.models import (
     Node,
     NotConcreteFieldModel,
     NullableDescOrderedInsertionModel,
+    NullableMultiOrderModel,
     NullableOrderedInsertionModel,
     OrderedInsertion,
     Person,
@@ -3473,6 +3474,24 @@ class NullableOrderedInsertion(TreeTestCase):
             2 1 1 1 2 3
             3 1 1 1 4 5
         """,
+        )
+
+    def test_null_in_multi_field_ordering(self):
+        root = NullableMultiOrderModel.objects.create(name="root", size=0)
+        for size in (5, 1, 3):
+            NullableMultiOrderModel.objects.create(name=None, size=size, parent=root)
+        self.assertEqual([n.size for n in root.get_children()], [1, 3, 5])
+
+        for size in (5, 1, 3):
+            NullableMultiOrderModel.objects.create(name=None, size=size)
+        self.assertEqual(
+            [
+                n.size
+                for n in NullableMultiOrderModel.objects.root_nodes().filter(
+                    name__isnull=True
+                )
+            ],
+            [1, 3, 5],
         )
 
 

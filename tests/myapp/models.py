@@ -424,6 +424,17 @@ class NullableDescOrderedInsertionModel(MPTTModel):
         return self.name
 
 
+class NullableMultiOrderModel(MPTTModel):
+    name = models.CharField(max_length=50, null=True)
+    size = models.IntegerField()
+    parent = TreeForeignKey(
+        "self", null=True, blank=True, related_name="children", on_delete=models.CASCADE
+    )
+
+    class MPTTMeta:
+        order_insertion_by = ["name", "size"]
+
+
 class FakeNotConcreteField(Field):
     """Returning None as column results in the field being not concrete"""
 
