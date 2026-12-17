@@ -19,7 +19,7 @@ from django.test import RequestFactory, TestCase, override_settings
 from model_bakery import baker
 
 from mptt.admin import TreeRelatedFieldListFilter
-from mptt.forms import TreeNodeMultipleChoiceField
+from mptt.forms import MoveNodeForm, TreeNodeMultipleChoiceField
 from mptt.querysets import TreeQuerySet
 
 
@@ -3632,6 +3632,19 @@ class FormTests(TestCase):
             field.label_from_instance(Category(level=10000000000000, name="test")),
             "---" * 100 + " test",
         )
+
+    def test_move_node_form_invalid_move(self):
+        a = Category.objects.create(name="a")
+        b = Category.objects.create(name="b", parent=a)
+        form = MoveNodeForm(
+            a,
+            {"target": str(b.pk), "position": "first-child"},
+            valid_targets=Category.objects.all(),
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        with self.assertRaises(InvalidMove):
+            form.save()
+        self.assertEqual(len(form.non_field_errors()), 1)
 
 
 class CustomParentAttrModelTestCase(TreeTestCase):

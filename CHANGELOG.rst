@@ -23,6 +23,8 @@ Next version
 - ``TreeManager.add_related_count(cumulative=True)``,
   ``TreeManager.build_tree_nodes(target=...)`` and ``print_debug_info()``
   crashed for models with custom ``tree_id_attr`` or ``left_attr`` names.
+- ``MoveNodeForm.save()`` raised a ``TypeError`` instead of re-raising
+  ``InvalidMove`` with the error added to the form.
 
 0.22 (2026-11-21)
 =================

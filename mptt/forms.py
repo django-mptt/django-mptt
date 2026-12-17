@@ -163,7 +163,7 @@ class MoveNodeForm(forms.Form):
             )
             return self.node
         except InvalidMove as e:
-            self.errors[NON_FIELD_ERRORS] = self.error_class(e)
+            self.errors[NON_FIELD_ERRORS] = self.error_class([str(e)])
             raise
 
 
