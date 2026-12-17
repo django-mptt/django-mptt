@@ -179,7 +179,11 @@ remains out of scope.
   stale-instance variants did.
 - #483 point 1 was a `delay_mptt_updates()` bug: moving a node out of a tree
   only marked the destination tree as modified, so the old tree was never
-  rebuilt. `_move_node()` now tracks the old tree_id too. The tests asserting
+  rebuilt. `_move_node()` now tracks the old tree_id too. Moves inside
+  `delay_mptt_updates()` only rewrite the moved node, so
+  `_move_descendants_to_tree()` gives its descendants the new tree_id (found
+  through parent links, lft/rght can't be trusted while tracking); otherwise
+  the per-tree partial rebuilds find them in neither tree. The tests asserting
   `rght = 6` were updated to the correct `4`.
 - #483 point 2 (tree_ids not consecutive) is cosmetic, not a bug.
 - Still unfixable from MPTT's side: writes outside MPTT (raw SQL,

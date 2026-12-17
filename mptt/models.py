@@ -1006,6 +1006,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                 setattr(self, opts.left_attr, left)
                 setattr(self, opts.right_attr, left + 1)
                 setattr(self, opts.level_attr, parent._mpttfield("level") + 1)
+                _tm._move_descendants_to_tree(self, tree_id)
                 same_order = True
 
             if not same_order:

@@ -55,6 +55,10 @@ Next version
   reading the tree (``get_children()``, ``get_descendants()``,
   ``get_next_sibling()`` etc.) also query the instance's database now
   instead of the default one.
+- ``TreeManager.delay_mptt_updates()`` lost the descendants of a node moved
+  to another tree, to the root level, or of a root node moved below another
+  node: they kept their old ``tree_id``, so the rebuild at the end found
+  them in neither tree. Each move inside the block now costs one more query.
 
 0.22 (2026-11-21)
 =================

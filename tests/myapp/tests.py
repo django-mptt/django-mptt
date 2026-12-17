@@ -1110,8 +1110,9 @@ class DelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_node_same_tree(self):
-        with self.assertNumQueries(7), ConcreteModel.objects.delay_mptt_updates():
-            with self.assertNumQueries(2):
+        with self.assertNumQueries(8), ConcreteModel.objects.delay_mptt_updates():
+            with self.assertNumQueries(3):
+                # 1 query to find descendants to take along
                 # 1 query to ensure target fields aren't stale
                 # 1 update query
                 self.c.parent = self.b
@@ -1141,8 +1142,9 @@ class DelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_node_different_tree(self):
-        with self.assertNumQueries(7), ConcreteModel.objects.delay_mptt_updates():
-            with self.assertNumQueries(2):
+        with self.assertNumQueries(8), ConcreteModel.objects.delay_mptt_updates():
+            with self.assertNumQueries(3):
+                # 1 query to find descendants to take along
                 # 2 queries here:
                 #  1. update the node
                 #  2. collapse old tree since it is now empty.
@@ -1173,8 +1175,9 @@ class DelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_node_to_root(self):
-        with self.assertNumQueries(8), ConcreteModel.objects.delay_mptt_updates():
-            with self.assertNumQueries(3):
+        with self.assertNumQueries(9), ConcreteModel.objects.delay_mptt_updates():
+            with self.assertNumQueries(4):
+                # 1 query to find descendants to take along
                 # 3 queries here!
                 #   1. find the next tree_id to move to
                 #   2. update the tree_id on all nodes to the right of that
@@ -1205,8 +1208,9 @@ class DelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_root_to_child(self):
-        with self.assertNumQueries(7), ConcreteModel.objects.delay_mptt_updates():
-            with self.assertNumQueries(2):
+        with self.assertNumQueries(8), ConcreteModel.objects.delay_mptt_updates():
+            with self.assertNumQueries(3):
+                # 1 query to find descendants to take along
                 # 2 queries here:
                 #  1. update the node
                 #  2. collapse old tree since it is now empty.
@@ -1235,6 +1239,63 @@ class DelayedUpdatesTestCase(TreeTestCase):
             5 - 2 0 1 2
         """,
         )
+
+
+class DelayedUpdatesSubtreeMoveTestCase(TreeTestCase):
+    """
+    Moves of nodes with descendants inside delay_mptt_updates() must take
+    the descendants along to the new tree.
+    """
+
+    def setUp(self):
+        a = Genre.objects.create(name="a")
+        a1 = Genre.objects.create(name="a1", parent=a)
+        Genre.objects.create(name="a11", parent=a1)
+        b = Genre.objects.create(name="b")
+        Genre.objects.create(name="b1", parent=b)
+        Genre.objects.create(name="c")
+
+    def assertValidTree(self):
+        def snapshot():
+            return [
+                (n.name, n.parent_id, n.tree_id, n.lft, n.rght, n.level)
+                for n in Genre.objects.order_by("pk")
+            ]
+
+        before = snapshot()
+        Genre.objects.rebuild()
+        self.assertEqual(before, snapshot())
+
+    def move(self, name, parent_name):
+        with Genre.objects.delay_mptt_updates():
+            node = Genre.objects.get(name=name)
+            node.parent = parent_name and Genre.objects.get(name=parent_name)
+            node.save()
+        self.assertValidTree()
+        node = Genre.objects.get(name=name)
+        for descendant in node.get_descendants():
+            self.assertEqual(descendant.tree_id, node.tree_id)
+        return node
+
+    def test_move_subtree_to_other_tree(self):
+        a1 = self.move("a1", "b")
+        self.assertEqual([n.name for n in a1.get_descendants()], ["a11"])
+        self.assertEqual(a1.parent.name, "b")
+
+    def test_move_subtree_to_root(self):
+        a1 = self.move("a1", None)
+        self.assertEqual([n.name for n in a1.get_descendants()], ["a11"])
+        self.assertTrue(a1.is_root_node())
+
+    def test_move_root_with_children_into_other_tree(self):
+        b = self.move("b", "a")
+        self.assertEqual([n.name for n in b.get_descendants()], ["b1"])
+        self.assertEqual([n.name for n in Genre.objects.root_nodes()], ["a", "c"])
+
+    def test_move_root_with_children_into_later_tree(self):
+        a = self.move("a", "c")
+        self.assertEqual([n.name for n in a.get_descendants()], ["a1", "a11"])
+        self.assertEqual([n.name for n in Genre.objects.root_nodes()], ["b", "c"])
 
 
 class OrderedInsertionSortingTestCase(TestCase):
@@ -1431,8 +1492,9 @@ class OrderedInsertionDelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_node_different_tree(self):
-        with self.assertNumQueries(7), OrderedInsertion.objects.delay_mptt_updates():
-            with self.assertNumQueries(2):
+        with self.assertNumQueries(8), OrderedInsertion.objects.delay_mptt_updates():
+            with self.assertNumQueries(3):
+                # 1 query to find descendants to take along
                 # 2 queries here:
                 #  1. update the node
                 #  2. collapse old tree since it is now empty.
@@ -1464,8 +1526,9 @@ class OrderedInsertionDelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_node_to_root(self):
-        with self.assertNumQueries(8), OrderedInsertion.objects.delay_mptt_updates():
-            with self.assertNumQueries(3):
+        with self.assertNumQueries(9), OrderedInsertion.objects.delay_mptt_updates():
+            with self.assertNumQueries(4):
+                # 1 query to find descendants to take along
                 # 3 queries here!
                 #   1. find the next tree_id to move to
                 #   2. update the tree_id on all nodes to the right of that
@@ -1496,8 +1559,9 @@ class OrderedInsertionDelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_root_to_child(self):
-        with self.assertNumQueries(7), OrderedInsertion.objects.delay_mptt_updates():
-            with self.assertNumQueries(2):
+        with self.assertNumQueries(8), OrderedInsertion.objects.delay_mptt_updates():
+            with self.assertNumQueries(3):
+                # 1 query to find descendants to take along
                 # 2 queries here:
                 #  1. update the node
                 #  2. collapse old tree since it is now empty.

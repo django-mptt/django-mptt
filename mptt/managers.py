@@ -622,7 +622,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             # the node is leaving needs a rebuild too, otherwise the gap
             # stays in its ancestors' rght values (#483).
             self.tree_model._mptt_track_tree_modified(getattr(node, self.tree_id_attr))
-            return self.insert_node(
+            node = self.insert_node(
                 node,
                 target,
                 position=position,
@@ -630,6 +630,8 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
                 allow_existing_pk=True,
                 refresh_target=refresh_target,
             )
+            self._move_descendants_to_tree(node, getattr(node, self.tree_id_attr))
+            return node
         else:
             if target is None:
                 if node.is_child_node():
@@ -641,6 +643,31 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
                     self._move_root_node(node, target, position)
                 else:
                     self._move_child_node(node, target, position)
+
+    @unfiltered_manager
+    def _move_descendants_to_tree(self, node, tree_id):
+        """
+        Inside ``delay_mptt_updates()`` moves only update the moved node.
+        Give its descendants the node's new ``tree_id`` too and mark that
+        tree as modified, otherwise the partial rebuilds find them in
+        neither tree. Uses the parent links, the other tree fields may be
+        outdated while tracking.
+        """
+        moved = 0
+        parents = [node.pk]
+        while parents:
+            parents = list(
+                self._mptt_filter(parent__in=parents).values_list("pk", flat=True)
+            )
+            if parents:
+                moved += self._mptt_update(
+                    self._mptt_filter(pk__in=parents).exclude(
+                        **{self.tree_id_attr: tree_id}
+                    ),
+                    tree_id=tree_id,
+                )
+        if moved:
+            self.tree_model._mptt_track_tree_modified(tree_id)
 
     def move_node(self, node, target, position="last-child"):
         """
