@@ -20,6 +20,9 @@ Next version
   running, so the next click anywhere moved the node. The Escape handler is
   no longer added again on every drag, and other ``mousemove`` and
   ``mouseup`` handlers on ``<body>`` are left alone.
+- ``TreeManager.add_related_count(cumulative=True)``,
+  ``TreeManager.build_tree_nodes(target=...)`` and ``print_debug_info()``
+  crashed for models with custom ``tree_id_attr`` or ``left_attr`` names.
 
 0.22 (2026-11-21)
 =================

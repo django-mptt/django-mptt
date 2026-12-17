@@ -183,7 +183,7 @@ def print_debug_info(qs, file=None):
         "pretty",
     )
     writer.writerow(header)
-    for n in qs.order_by("tree_id", "lft"):
+    for n in qs.order_by(opts.tree_id_attr, opts.left_attr):
         level = getattr(n, opts.level_attr)
         row = []
         for field in header[:-1]:

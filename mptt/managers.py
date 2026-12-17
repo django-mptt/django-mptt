@@ -498,9 +498,9 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             extra_filters = {}
         if cumulative:
             subquery_filters = {
-                rel_field + "__tree_id": OuterRef(self.tree_id_attr),
-                rel_field + "__lft__gte": OuterRef(self.left_attr),
-                rel_field + "__lft__lte": OuterRef(self.right_attr),
+                f"{rel_field}__{self.tree_id_attr}": OuterRef(self.tree_id_attr),
+                f"{rel_field}__{self.left_attr}__gte": OuterRef(self.left_attr),
+                f"{rel_field}__{self.left_attr}__lte": OuterRef(self.right_attr),
             }
         else:
             current_rel_model = rel_model
@@ -836,7 +836,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         """
         opts = self.model._mptt_meta
         if target:
-            tree_id = target.tree_id
+            tree_id = getattr(target, opts.tree_id_attr)
             if position in ("left", "right"):
                 level = getattr(target, opts.level_attr)
                 if position == "left":

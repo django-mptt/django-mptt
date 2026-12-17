@@ -3657,6 +3657,31 @@ class CustomParentAttrModelTestCase(TreeTestCase):
         )
 
 
+class CustomTreeAttrNamesTests(TreeTestCase):
+    """Helpers must use the configured tree field names (``Node`` uses
+    ``does``/``zis``/``work`` instead of ``lft``/``rght``/``tree_id``)."""
+
+    def test_add_related_count_cumulative(self):
+        root = Node.objects.create()
+        Node.objects.create(parent=root)
+        qs = Node.objects.add_related_count(
+            Node.objects.order_by("pk"), Node, "parent", "cnt", cumulative=True
+        )
+        self.assertEqual([n.cnt for n in qs], [1, 0])
+
+    def test_build_tree_nodes_with_target(self):
+        root = Node.objects.create()
+        records = Node.objects.build_tree_nodes({}, target=root)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].work, root.work)
+
+    def test_print_debug_info(self):
+        Node.objects.create()
+        with io.StringIO() as out:
+            print_debug_info(Node.objects.all(), file=out)
+            self.assertIn("1,0,,1,1,2", out.getvalue())
+
+
 class MultiDatabaseTests(TestCase):
     databases = {"default", "secondary"}
 
