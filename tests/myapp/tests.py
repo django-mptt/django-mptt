@@ -2166,6 +2166,14 @@ class FullTreeTestCase(TreeTestCase):
         html = Template(self.template).render(Context({})).replace("\n", "")
         self.assertEqual(html, "1,2,3,4,5,6,7,8,9,10,11,")
 
+    def test_invalid_model(self):
+        for model in ("myapp.Nonexistent", "nonexistent.Genre", "Genre"):
+            template = Template(
+                "{%% load mptt_tags %%}{%% full_tree_for_model %s as tree %%}" % model
+            )
+            with self.subTest(model=model), self.assertRaises(TemplateSyntaxError):
+                template.render(Context({}))
+
 
 class DrilldownTreeTestCase(TreeTestCase):
     fixtures = ["genres.json"]

@@ -62,6 +62,9 @@ Next version
 - ``TreeManager.move_node()`` inside ``delay_mptt_updates()`` no longer
   ignores the position relative to a root node. ``save()`` saw the changed
   parent and moved the node again, making it the last root node.
+- ``{% full_tree_for_model %}`` raises ``TemplateSyntaxError`` for unknown
+  or malformed model names as intended, instead of ``LookupError`` or
+  ``ValueError``.
 
 0.22 (2026-11-21)
 =================
