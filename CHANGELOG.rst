@@ -29,6 +29,9 @@ Next version
   nodes from ``get_cached_trees()``, ``cache_tree_children`` or
   ``recursetree``. The cached ancestors are also only used now when the
   cached trees start at the root level.
+- ``MPTTModel.delete()`` left a too large ``rght`` on the cached parent
+  instance (and its cached ancestors) when the deleted node had
+  descendants.
 
 0.22 (2026-11-21)
 =================

@@ -726,6 +726,20 @@ class DeletionTestCase(TreeTestCase):
         )
 
 
+class DeleteUpdatesCachedParentTestCase(TreeTestCase):
+    def test_cached_parent_right_after_deleting_subtree(self):
+        root = Genre.objects.create(name="root")
+        child = Genre.objects.create(name="child", parent=root)
+        Genre.objects.create(name="grandchild", parent=child)
+        root.refresh_from_db()
+        child = Genre.objects.get(pk=child.pk)
+        child.parent = root
+        child.delete()
+        self.assertEqual(Genre.objects.get(pk=root.pk).rght, 2)
+        self.assertEqual(root.rght, 2)
+        self.assertTrue(root.is_leaf_node())
+
+
 class IntraTreeMovementTestCase(TreeTestCase):
     pass
 

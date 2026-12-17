@@ -1200,8 +1200,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             result = super().delete(*args, **kwargs)
         parent = cached_field_value(self, self._mptt_meta.parent_attr)
         if parent:
-            right_shift = -self.get_descendant_count() - 2
-            _tm._post_insert_update_cached_parent_right(parent, right_shift)
+            _tm._post_insert_update_cached_parent_right(parent, -tree_width)
 
         return result
 
