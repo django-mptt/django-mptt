@@ -67,6 +67,16 @@ Run a single test class:
 tox -e py313-djmain -- -k OrderedInsertionSortingTestCase
 ```
 
+Browser tests for the draggable admin's JavaScript
+(`tests/myapp/test_draggable_e2e.py`, Playwright with Chromium; skipped in the
+other environments because Playwright isn't installed there):
+
+```
+tox -e e2e
+```
+
+Run them after any change to `mptt/static/mptt/draggable-admin.js`.
+
 The suite uses an in-memory SQLite database (`--keepdb` is set). A second
 in-memory SQLite database (`secondary`) is configured for multi-DB tests.
 
