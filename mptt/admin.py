@@ -85,8 +85,13 @@ class MPTTModelAdmin(ModelAdmin):
         recalculated properly. (Because merely doing a bulk delete doesn't
         trigger the post_delete hooks.)
         """
-        # If this is True, the confirmation page has been displayed
-        if request.POST.get("post"):
+        # If this is True, the confirmation page has been displayed. Leave
+        # missing permissions for cascaded objects (PermissionDenied) and
+        # protected objects (the confirmation page lists them) to Django's
+        # action.
+        if request.POST.get("post") and not any(
+            self.get_deleted_objects(queryset, request)[2:]
+        ):
             n = 0
             with queryset.model._tree_manager.tree_model._tree_manager.delay_mptt_updates():
                 for obj in queryset:

@@ -45,6 +45,10 @@ Next version
   ``to_field`` foreign keys when filtering by hierarchy, and crashed with a
   server error for unknown or invalid ids instead of showing Django's
   invalid lookup message.
+- ``MPTTModelAdmin``'s ``delete_selected`` action now does Django's checks
+  before deleting: it refuses when the user may not delete objects removed
+  by cascade, and shows the confirmation page listing protected objects
+  instead of failing with a ``ProtectedError``.
 
 0.22 (2026-11-21)
 =================

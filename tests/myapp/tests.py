@@ -8,10 +8,12 @@ import warnings
 
 import django
 from django.apps import apps
-from django.contrib.admin import ModelAdmin, site
+from django.contrib.admin import AdminSite, ModelAdmin, site
 from django.contrib.admin.options import IncorrectLookupParameters
 from django.contrib.admin.views.main import ChangeList
-from django.contrib.auth.models import Group, User
+from django.contrib.auth.models import Group, Permission, User
+from django.contrib.messages.storage.fallback import FallbackStorage
+from django.core.exceptions import PermissionDenied
 from django.db.models import Index, ProtectedError, Q, RestrictedError
 from django.db.models.query_utils import DeferredAttribute
 from django.db.models.signals import post_delete
@@ -19,7 +21,7 @@ from django.template import Context, Template, TemplateSyntaxError
 from django.test import RequestFactory, TestCase, override_settings
 from model_bakery import baker
 
-from mptt.admin import TreeRelatedFieldListFilter
+from mptt.admin import MPTTModelAdmin, TreeRelatedFieldListFilter
 from mptt.forms import MoveNodeForm, TreeNodeMultipleChoiceField
 from mptt.querysets import TreeQuerySet
 
@@ -2282,6 +2284,51 @@ class AdminBatch(TreeTestCase):
         )
         # delete_selected_tree removed node 5 with its descendants.
         self.assertEqual(Category.objects.count(), 7)
+
+    def run_delete_selected_tree(self, user, model, related_models, queryset):
+        admin_site = AdminSite(name="delete_selected_tree")
+        modeladmin = MPTTModelAdmin(model, admin_site)
+        admin_site.register(model, MPTTModelAdmin)
+        for related_model in related_models:
+            admin_site.register(related_model)
+        request = RequestFactory().post("/", {"post": "yes"})
+        request.user = user
+        request.session = {}
+        request._messages = FallbackStorage(request)
+        return modeladmin.delete_selected_tree(modeladmin, request, queryset)
+
+    def test_delete_selected_tree_cascade_permissions(self):
+        user = User.objects.create_user("staff", "staff@example.com", "p")
+        user.is_staff = True
+        user.save()
+        user.user_permissions.add(
+            *Permission.objects.filter(
+                codename__in=["delete_category", "view_category", "change_category"]
+            )
+        )
+        user = User.objects.get(pk=user.pk)
+        category = Category.objects.get(pk=5)
+        Item.objects.create(name="item", category_pk=category)
+
+        with self.assertRaises(PermissionDenied):
+            self.run_delete_selected_tree(
+                user, Category, [Item], Category.objects.filter(pk=5)
+            )
+        self.assertTrue(Item.objects.exists())
+        self.assertTrue(Category.objects.filter(pk=5).exists())
+
+    def test_delete_selected_tree_protected(self):
+        user = User.objects.create_superuser("admin", "test@example.com", "p")
+        root = Genre.objects.create(name="root")
+        child = Genre.objects.create(name="child", parent=root)
+        ProtectedGenreRef.objects.create(genre=child)
+
+        response = self.run_delete_selected_tree(
+            user, Genre, [ProtectedGenreRef], Genre.objects.filter(pk=root.pk)
+        )
+        # The confirmation page lists the protected objects instead.
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(Genre.objects.count(), 2)
 
 
 class TestUnsaved(TreeTestCase):
