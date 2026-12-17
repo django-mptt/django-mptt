@@ -358,6 +358,13 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             ``TreeManager.disable_mptt_updates``, as it does much fewer
             queries.
 
+        Positions:
+            The modified trees are rebuilt from the parent links at the end
+            of the block. Sibling order is kept for ``order_insertion_by``
+            and for root nodes, but not for ``left`` or ``right`` positions
+            next to a non-root node; those nodes end up somewhere among
+            their siblings.
+
         Transactions:
             This doesn't enforce any transactional behavior.  You should wrap
             this in a transaction to ensure database consistency.
