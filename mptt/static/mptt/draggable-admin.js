@@ -94,7 +94,7 @@ django.jQuery(function ($) {
         treeNode(key).addClass("children")
       })
 
-      $("div.drag-handle").bind("mousedown", function (event) {
+      $("div.drag-handle").on("mousedown", function (event) {
         var BEFORE = "before"
         var AFTER = "after"
         var CHILD = "child"
@@ -107,7 +107,7 @@ django.jQuery(function ($) {
         $("body")
           .addClass("dragging")
           .disableSelection()
-          .bind("mousemove", function (event) {
+          .on("mousemove", function (event) {
             // Remove focus
             originalRow.blur()
 
@@ -218,13 +218,13 @@ django.jQuery(function ($) {
             $("body")
               .removeClass("dragging")
               .enableSelection()
-              .unbind("mousemove")
-              .unbind("mouseup")
+              .off("mousemove")
+              .off("mouseup")
             event.preventDefault()
           }
         })
 
-        $("body").bind("mouseup", function () {
+        $("body").on("mouseup", function () {
           if (moveTo.relativeTo) {
             var cutItem = originalRow.find(".tree-node").data("pk")
             var pastedOn = moveTo.relativeTo.find(".tree-node").data("pk")
@@ -269,8 +269,8 @@ django.jQuery(function ($) {
             $("body")
               .removeClass("dragging")
               .enableSelection()
-              .unbind("mousemove")
-              .unbind("mouseup")
+              .off("mousemove")
+              .off("mouseup")
           }
         })
       })

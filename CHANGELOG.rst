@@ -10,6 +10,8 @@ Next version
 - Added ``DraggableMPTTAdmin.move_node(request, cut_item, pasted_on,
   position)``, which can be overridden to validate moves (raise
   ``InvalidMove``) or to do more work after moving a node.
+- ``DraggableMPTTAdmin``'s JavaScript uses ``.on()`` and ``.off()`` instead of
+  ``.bind()`` and ``.unbind()``, which jQuery 4 removes.
 
 0.22 (2026-11-21)
 =================
