@@ -5,7 +5,7 @@ Change log
 Next version
 ============
 
-0.23 (unreleased)
+0.23 (2026-12-17)
 =================
 
 - ``DraggableMPTTAdmin`` now also requires the change permission on the new
