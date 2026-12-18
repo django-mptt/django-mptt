@@ -2341,6 +2341,24 @@ class TestDebugInfo(TreeTestCase):
         self.assertIn("El niño", output)
 
 
+class MPTTModelAdminFormfieldTestCase(TestCase):
+    def test_foreign_key_required(self):
+        model_admin = MPTTModelAdmin(Item, AdminSite())
+        category_pk = Item._meta.get_field("category_pk")  # null=True, blank=False
+        self.assertTrue(
+            model_admin.formfield_for_foreignkey(category_pk, None).required
+        )
+        self.assertFalse(
+            model_admin.formfield_for_foreignkey(
+                category_pk, None, required=False
+            ).required
+        )
+
+        model_admin = MPTTModelAdmin(UUIDNode, AdminSite())
+        parent = UUIDNode._meta.get_field("parent")  # blank=True
+        self.assertFalse(model_admin.formfield_for_foreignkey(parent, None).required)
+
+
 class AdminBatch(TreeTestCase):
     fixtures = ["categories.json"]
 

@@ -66,7 +66,7 @@ class MPTTModelAdmin(ModelAdmin):
                 "queryset": db_field.remote_field.model._default_manager.using(
                     db
                 ).complex_filter(limit_choices_to),
-                "required": False,
+                "required": not db_field.blank,
             }
             defaults.update(kwargs)
             kwargs = defaults
