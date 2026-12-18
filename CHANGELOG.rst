@@ -5,8 +5,8 @@ Change log
 Next version
 ============
 
-0.24 (unreleased)
-=================
+0.23.1 (2026-12-18)
+===================
 
 - ``MPTTModelAdmin`` made foreign keys to MPTT models optional in the admin
   even when the model field has ``blank=False``, so clearing them passed the
