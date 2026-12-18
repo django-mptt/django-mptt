@@ -1,5 +1,5 @@
 from django.contrib import admin
-from myapp.models import Category, Person
+from myapp.models import Category, Person, UUIDNode
 
 from mptt.admin import DraggableMPTTAdmin, MPTTModelAdmin
 
@@ -10,3 +10,4 @@ class CategoryAdmin(MPTTModelAdmin):
 
 
 admin.site.register(Person, DraggableMPTTAdmin)
+admin.site.register(UUIDNode, DraggableMPTTAdmin)

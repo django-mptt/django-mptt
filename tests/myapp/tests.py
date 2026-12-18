@@ -3141,6 +3141,21 @@ class DraggableMPTTAdminTestCase(TreeTestCase):
         self.assertIsNone(p1.parent)
         self.assertIsNone(p3.parent)
 
+    def test_move_node_malformed_pk(self):
+        node = UUIDNode.objects.create(name="node")
+        for cut_item, pasted_on in [("abc", node.pk), (node.pk, "abc")]:
+            with self.subTest(cut_item=cut_item, pasted_on=pasted_on):
+                response = self.client.post(
+                    "/admin/myapp/uuidnode/",
+                    {
+                        "cmd": "move_node",
+                        "cut_item": cut_item,
+                        "pasted_on": pasted_on,
+                        "position": "last-child",
+                    },
+                )
+                self.assertContains(response, "FAIL, invalid objects.")
+
     def test_move_node_hook(self):
         p1 = Person.objects.create(name="Franz")
         p2 = Person.objects.create(name="Fritz")

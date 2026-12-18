@@ -11,6 +11,9 @@ Next version
 - ``MPTTModelAdmin`` made foreign keys to MPTT models optional in the admin
   even when the model field has ``blank=False``, so clearing them passed the
   form validation.
+- ``DraggableMPTTAdmin`` crashed with a server error when moving nodes of
+  models with UUID primary keys and a malformed ``cut_item`` or
+  ``pasted_on`` pk.
 
 0.23 (2026-12-17)
 =================
