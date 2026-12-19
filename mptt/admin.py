@@ -214,14 +214,7 @@ class DraggableMPTTAdmin(MPTTModelAdmin):
 
     def get_data_before_update(self, request, cut_item, pasted_on):
         mptt_opts = self.model._mptt_meta
-        mptt_attr_fields = (
-            "parent_attr",
-            "left_attr",
-            "right_attr",
-            "tree_id_attr",
-            "level_attr",
-        )
-        mptt_fields = [getattr(mptt_opts, attr) for attr in mptt_attr_fields]
+        mptt_fields = (mptt_opts.parent_attr, *mptt_opts.tree_fields)
         return {k: getattr(cut_item, k) for k in mptt_fields}
 
     def get_move_node_change_message(

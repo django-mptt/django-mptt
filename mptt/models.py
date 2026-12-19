@@ -104,6 +104,14 @@ class MPTTOptions:
     def __iter__(self):
         return ((k, v) for k, v in self.__dict__.items() if k[0] != "_")
 
+    @property
+    def tree_fields(self):
+        """
+        The names of the four tree fields. The order is the order in which
+        the metaclass adds them to models, keep it stable for migrations.
+        """
+        return (self.left_attr, self.right_attr, self.tree_id_attr, self.level_attr)
+
     # Helper methods for accessing tree attributes on models.
     def get_raw_field_value(self, instance, field_name):
         """
@@ -362,14 +370,7 @@ class MPTTModelBase(ModelBase):
 
                 mptt_meta = cls._mptt_meta
                 indexed_attrs = (mptt_meta.tree_id_attr,)
-                field_names = (
-                    mptt_meta.left_attr,
-                    mptt_meta.right_attr,
-                    mptt_meta.tree_id_attr,
-                    mptt_meta.level_attr,
-                )
-
-                for field_name in field_names:
+                for field_name in mptt_meta.tree_fields:
                     if field_name not in existing_field_names:
                         field = models.PositiveIntegerField(
                             db_index=field_name in indexed_attrs, editable=False
@@ -896,12 +897,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         from django.db.models.fields import AutoField
 
         field_names = []
-        internal_fields = (
-            self._mptt_meta.left_attr,
-            self._mptt_meta.right_attr,
-            self._mptt_meta.tree_id_attr,
-            self._mptt_meta.level_attr,
-        )
+        internal_fields = self._mptt_meta.tree_fields
         for field in self._meta.concrete_fields:
             if (
                 (field.name not in internal_fields)
@@ -1017,14 +1013,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                     # in _make_sibling_of_root_node corrupts the tree (#687).
                     # Skip inside delay_mptt_updates(): the tracking layer
                     # manages tree state there independently.
-                    self._mptt_refresh_fields(
-                        [
-                            opts.left_attr,
-                            opts.right_attr,
-                            opts.tree_id_attr,
-                            opts.level_attr,
-                        ]
-                    )
+                    self._mptt_refresh_fields(opts.tree_fields)
                 parent = getattr(self, opts.parent_attr)
                 opts.set_raw_field_value(self, opts.parent_attr, old_parent_id)
                 try:
@@ -1116,12 +1105,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             else:
                 # Anything else in the tree fields is stale, e.g. the original's
                 # position when copying a node with pk = None.
-                for attr in (
-                    opts.left_attr,
-                    opts.right_attr,
-                    opts.level_attr,
-                    opts.tree_id_attr,
-                ):
+                for attr in opts.tree_fields:
                     setattr(self, attr, None)
                 parent = getattr(self, opts.parent_attr)
 
@@ -1236,12 +1220,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         values = (
             manager.using(self._state.db)
             .filter(pk=self.pk)
-            .values(
-                opts.left_attr,
-                opts.right_attr,
-                opts.level_attr,
-                opts.tree_id_attr,
-            )[0]
+            .values(*opts.tree_fields)[0]
         )
         for k, v in values.items():
             setattr(self, k, v)

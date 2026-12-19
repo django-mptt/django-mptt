@@ -172,10 +172,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         level_key = f"{opts.level_attr}__{level_op}"
 
         q = queryset.order_by(opts.tree_id_attr, opts.parent_attr, opts.left_attr).only(
-            opts.tree_id_attr,
-            opts.left_attr,
-            opts.right_attr,
-            opts.level_attr,
+            *opts.tree_fields,
             min_attr,
             max_attr,
             opts.parent_attr,
@@ -730,7 +727,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         )
 
     def _refresh_tree_fields(self, node, include_parent=False):
-        fields = [self.left_attr, self.right_attr, self.tree_id_attr, self.level_attr]
+        fields = list(self.model._mptt_meta.tree_fields)
         if include_parent:
             fields.append(self.parent_attr)
         node._mptt_refresh_fields(fields)
