@@ -5,6 +5,12 @@ Change log
 Next version
 ============
 
+- ``MPTTModel.delete()`` corrupted the tree when the node's row was already
+  gone, e.g. when deleting a list of nodes containing a node and one of its
+  descendants, or two instances of the same node. It closed a gap using the
+  instance's outdated tree fields, and crashed if the cached parent had been
+  deleted before. Such deletes now leave the tree fields alone.
+
 0.24 (2026-12-19)
 =================
 

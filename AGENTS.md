@@ -165,6 +165,14 @@ models, deliberately: projects rely on it to hide nodes.
   Closing the gap _after_ the delete is wrong: `post_delete` handlers that
   write to the same tree (e.g. deleting an empty parent) would run before
   the gap is closed, leaving the outer close with a stale `target_right`.
+- **Deleting a stale instance whose row is gone** — `delete()` swallowed
+  `DoesNotExist` from the refresh and closed a gap with the stale in-memory
+  lft/rght (e.g. deleting a descendant after its ancestor), corrupting the
+  tree, then crashed on a deleted cached parent. It now skips the gap close
+  and only calls Django's `delete()`. No rebuild: an MPTT delete already
+  closed the gap, deletes outside MPTT need `rebuild()` anyway. A
+  per-instance "deleted" flag doesn't help, the stale instance is a
+  different object than the deleted one.
 - **Copying a node with `pk = None` (#856)** — `save()` kept any preset
   lft/rght on new nodes, assuming `insert_node()` had made space, so a copy
   landed on the original's position. `insert_node()` now sets

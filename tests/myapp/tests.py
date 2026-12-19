@@ -729,6 +729,66 @@ class DeletionTestCase(TreeTestCase):
             6 5 1 2 5 6""",
         )
 
+    def _stale_delete_tree(self):
+        root = Genre.objects.create(name="root")
+        p = Genre.objects.create(name="p", parent=root)
+        c = Genre.objects.create(name="c", parent=p)
+        Genre.objects.create(name="z", parent=root)
+        Genre.objects.create(name="zz", parent=root)
+        return p, c
+
+    _stale_delete_tree_details = """
+        1 - 1 0 1 6
+        4 1 1 1 2 3
+        5 1 1 1 4 5"""
+
+    def test_delete_descendant_after_ancestor(self):
+        """
+        The descendant's row is gone with the ancestor's subtree; deleting
+        the stale instance must not close a gap again.
+        """
+        p, c = self._stale_delete_tree()
+        for node in [p, Genre.objects.get(pk=c.pk)]:
+            node.delete()
+
+        self.assertTreeEqual(Genre.objects.all(), self._stale_delete_tree_details)
+
+    def test_delete_descendant_after_cached_parent(self):
+        # c.parent is p, whose pk is None after its delete().
+        p, c = self._stale_delete_tree()
+        p.delete()
+        c.delete()
+
+        self.assertTreeEqual(Genre.objects.all(), self._stale_delete_tree_details)
+
+    def test_delete_second_instance_of_deleted_node(self):
+        root = Genre.objects.create(name="root")
+        a = Genre.objects.create(name="a", parent=root)
+        Genre.objects.create(name="b", parent=root)
+        a_copy = Genre.objects.get(pk=a.pk)
+        a.delete()
+
+        deleted = []
+
+        def receiver(sender, instance, **kwargs):
+            deleted.append(instance)
+
+        post_delete.connect(receiver, sender=Genre)
+        try:
+            result = a_copy.delete()
+        finally:
+            post_delete.disconnect(receiver, sender=Genre)
+
+        self.assertTreeEqual(
+            Genre.objects.all(),
+            """
+            1 - 1 0 1 4
+            3 1 1 1 2 3""",
+        )
+        # Django's own delete() still runs, as for any stale instance.
+        self.assertEqual(result[0], 0)
+        self.assertEqual(deleted, [a_copy])
+
 
 class DeleteUpdatesCachedParentTestCase(TreeTestCase):
     def test_cached_parent_right_after_deleting_subtree(self):
