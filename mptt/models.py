@@ -1182,8 +1182,11 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             ]
             self._mptt_refresh_fields(fields_to_refresh)
         except self.__class__.DoesNotExist:
-            # In case the object was already deleted, we don't want to throw an exception
-            pass
+            # Already deleted, e.g. together with an ancestor, which closed
+            # the gap. Closing it again with our outdated tree fields would
+            # corrupt the tree. Django's delete() still runs for signals and
+            # related rows.
+            return super().delete(*args, **kwargs)
         tree_width = self._mpttfield("right") - self._mpttfield("left") + 1
         target_right = self._mpttfield("right")
         tree_id = self._mpttfield("tree_id")

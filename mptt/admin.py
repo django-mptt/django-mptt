@@ -268,7 +268,13 @@ class DraggableMPTTAdmin(MPTTModelAdmin):
         )
         if not self.has_change_permission(request, cut_item) or (
             new_parent is not None
-            and not self.has_change_permission(request, new_parent)
+            and (
+                # Moving "left" or "right" of a node puts the moved node below
+                # that node's parent, which has to be in the admin's
+                # queryset as well
+                not queryset.filter(pk=new_parent.pk).exists()
+                or not self.has_change_permission(request, new_parent)
+            )
         ):
             self.message_user(request, _("No permission"), level=messages.ERROR)
             return http.HttpResponse("FAIL, no permission.")

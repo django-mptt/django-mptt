@@ -13,6 +13,15 @@ Next version
   the node to the wrong position or not at all when root nodes were hidden
   by the default manager's filter, or when the manager didn't keep the tree
   order. Finding the neighbouring tree now sees all root nodes.
+- ``DraggableMPTTAdmin`` also requires the new parent of a node moved
+  "left" or "right" of another node to be in the admin's ``get_queryset()``.
+  Before, admins restricting ``get_queryset()`` to a subtree let users move
+  nodes below a parent hidden from them.
+- ``MPTTModel.delete()`` corrupted the tree when the node's row was already
+  gone, e.g. when deleting a list of nodes containing a node and one of its
+  descendants, or two instances of the same node. It closed a gap using the
+  instance's outdated tree fields, and crashed if the cached parent had been
+  deleted before. Such deletes now leave the tree fields alone.
 
 0.24 (2026-12-19)
 =================

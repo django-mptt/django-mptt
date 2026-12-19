@@ -2,9 +2,10 @@
 
 ## Project status
 
-Officially unmaintained but kept alive on a best-effort basis. The goal is
-compatibility with supported Django/Python versions and fixing bugs that have
-a clear, self-contained reproduction. New features will not be added.
+Maintained on a best-effort basis; the README recommends django-tree-queries
+for new projects. The goal is compatibility with supported Django/Python
+versions and fixing bugs that have a clear, self-contained reproduction. New
+features will not be added.
 
 The fundamental limitation of MPTT is write amplification: every insert,
 move, or delete touches many rows. This makes concurrent writes, bulk
@@ -174,6 +175,14 @@ models, deliberately: projects rely on it to hide nodes.
   neighbour made the move a no-op or misplaced it. Both now use
   `MPTTModel._get_sibling(after, manager=...)`, explicitly ordered; tree
   writes pass their unfiltered manager.
+- **Deleting a stale instance whose row is gone** — `delete()` swallowed
+  `DoesNotExist` from the refresh and closed a gap with the stale in-memory
+  lft/rght (e.g. deleting a descendant after its ancestor), corrupting the
+  tree, then crashed on a deleted cached parent. It now skips the gap close
+  and only calls Django's `delete()`. No rebuild: an MPTT delete already
+  closed the gap, deletes outside MPTT need `rebuild()` anyway. A
+  per-instance "deleted" flag doesn't help, the stale instance is a
+  different object than the deleted one.
 - **Copying a node with `pk = None` (#856)** — `save()` kept any preset
   lft/rght on new nodes, assuming `insert_node()` had made space, so a copy
   landed on the original's position. `insert_node()` now sets

@@ -1,29 +1,27 @@
-==========================================
-**This project is currently unmaintained**
-==========================================
+=====================================
+**Maintained on a best-effort basis**
+=====================================
 
-django-mptt works by storing pre-computed left/right/level/tree_id values
+django-mptt is maintained on a best-effort basis: bugs get fixed when reported
+with a clear reproduction, and compatibility with new Django and Python
+versions is maintained, but new features will not be added. For new projects,
+and for existing ones which can afford to migrate, use `django-tree-queries
+<https://github.com/feincms/django-tree-queries>`__ instead (see its
+`announcement blog post <https://406.ch/writing/django-tree-queries/>`__).
+It stores only a parent foreign key and computes ancestry with recursive
+Common Table Expressions (CTE), which all databases supported by Django
+understand. Other alternatives are listed on `Django Packages
+<https://djangopackages.org/grids/g/trees-and-graphs/>`__.
+
+Why? django-mptt works by storing pre-computed left/right/level/tree_id values
 alongside each row. This makes reads very fast, but it means that every
 insert, move, or delete must update a potentially large number of sibling and
-ancestor rows. This write amplification is the fundamental reason the library
-is hard to maintain: concurrent writes can race and corrupt the tree (see
+ancestor rows. Concurrent writes can race and corrupt the tree (see
 `Concurrency <https://django-mptt.readthedocs.io/en/latest/technical_details.html#concurrency>`__),
 bulk operations bypass the update logic entirely, and any code that touches the
 database outside of django-mptt (raw SQL, ``bulk_update``, migrations) can
 leave the tree in an inconsistent state. Rebuilding with ``rebuild()`` is
 the escape hatch, but it rewrites every row, which is slow for large tables.
-
-If you are starting a new project, or can afford to migrate, consider an
-alternative. Newer databases support recursive Common Table Expressions (CTE),
-which let you store only a parent FK and compute ancestry on the fly. See
-`django-tree-queries <https://github.com/matthiask/django-tree-queries>`_ for
-such an implementation and its `announcement blog post
-<https://406.ch/writing/django-tree-queries/>`__. Other alternatives are
-listed on `Django Packages <https://djangopackages.org/grids/g/trees-and-graphs/>`__.
-
-django-mptt itself is kept alive on a best-effort basis — bugs get fixed when
-reported with a clear reproduction, compatibility with new Django versions is
-maintained, but new features will not be added.
 
 
 ===========
