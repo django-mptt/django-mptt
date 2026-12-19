@@ -172,10 +172,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         level_key = f"{opts.level_attr}__{level_op}"
 
         q = queryset.order_by(opts.tree_id_attr, opts.parent_attr, opts.left_attr).only(
-            opts.tree_id_attr,
-            opts.left_attr,
-            opts.right_attr,
-            opts.level_attr,
+            *opts.tree_fields,
             min_attr,
             max_attr,
             opts.parent_attr,
@@ -465,6 +462,26 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             return connections[self._db]
         return connections[router.db_for_write(self.model, **hints)]
 
+    def _execute_tree_sql(self, query, params, **hints):
+        """
+        Runs a raw ``UPDATE`` on the tree table. ``{table}``, ``{left}``,
+        ``{right}``, ``{level}`` and ``{tree_id}`` in ``query`` are replaced
+        by the quoted table and column names; ``params`` is a dict for the
+        ``%(name)s`` placeholders.
+        """
+        connection = self._get_connection(**hints)
+        qn = connection.ops.quote_name
+        opts = self.model._meta
+        query = query.format(
+            table=qn(self.tree_model._meta.db_table),
+            left=qn(opts.get_field(self.left_attr).column),
+            right=qn(opts.get_field(self.right_attr).column),
+            level=qn(opts.get_field(self.level_attr).column),
+            tree_id=qn(opts.get_field(self.tree_id_attr).column),
+        )
+        with connection.cursor() as cursor:
+            cursor.execute(query, params)
+
     def add_related_count(
         self,
         queryset,
@@ -730,7 +747,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         )
 
     def _refresh_tree_fields(self, node, include_parent=False):
-        fields = [self.left_attr, self.right_attr, self.tree_id_attr, self.level_attr]
+        fields = list(self.model._mptt_meta.tree_fields)
         if include_parent:
             fields.append(self.parent_attr)
         node._mptt_refresh_fields(fields)
@@ -1024,66 +1041,44 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         changes being applied to ``node`` and its descendants, closing
         the gap left by moving ``node`` as it does so.
         """
-        connection = self._get_connection(instance=node)
-        qn = connection.ops.quote_name
-
-        opts = self.model._meta
-        inter_tree_move_query = """
-        UPDATE {table}
-        SET {level} = CASE
-                WHEN {left} >= %s AND {left} <= %s
-                    THEN {level} - %s
-                ELSE {level} END,
-            {tree_id} = CASE
-                WHEN {left} >= %s AND {left} <= %s
-                    THEN %s
-                ELSE {tree_id} END,
-            {left} = CASE
-                WHEN {left} >= %s AND {left} <= %s
-                    THEN {left} - %s
-                WHEN {left} > %s
-                    THEN {left} - %s
-                ELSE {left} END,
-            {right} = CASE
-                WHEN {right} >= %s AND {right} <= %s
-                    THEN {right} - %s
-                WHEN {right} > %s
-                    THEN {right} - %s
-                ELSE {right} END
-        WHERE {tree_id} = %s""".format(
-            table=qn(self.tree_model._meta.db_table),
-            level=qn(opts.get_field(self.level_attr).column),
-            left=qn(opts.get_field(self.left_attr).column),
-            tree_id=qn(opts.get_field(self.tree_id_attr).column),
-            right=qn(opts.get_field(self.right_attr).column),
-        )
-
         left = getattr(node, self.left_attr)
         right = getattr(node, self.right_attr)
-        gap_size = right - left + 1
-        gap_target_left = left - 1
-        params = [
-            left,
-            right,
-            level_change,
-            left,
-            right,
-            new_tree_id,
-            left,
-            right,
-            left_right_change,
-            gap_target_left,
-            gap_size,
-            left,
-            right,
-            left_right_change,
-            gap_target_left,
-            gap_size,
-            getattr(node, self.tree_id_attr),
-        ]
-
-        cursor = connection.cursor()
-        cursor.execute(inter_tree_move_query, params)
+        self._execute_tree_sql(
+            """
+            UPDATE {table}
+            SET {level} = CASE
+                    WHEN {left} >= %(node_left)s AND {left} <= %(node_right)s
+                        THEN {level} - %(level_change)s
+                    ELSE {level} END,
+                {tree_id} = CASE
+                    WHEN {left} >= %(node_left)s AND {left} <= %(node_right)s
+                        THEN %(new_tree_id)s
+                    ELSE {tree_id} END,
+                {left} = CASE
+                    WHEN {left} >= %(node_left)s AND {left} <= %(node_right)s
+                        THEN {left} - %(left_right_change)s
+                    WHEN {left} > %(gap_target_left)s
+                        THEN {left} - %(gap_size)s
+                    ELSE {left} END,
+                {right} = CASE
+                    WHEN {right} >= %(node_left)s AND {right} <= %(node_right)s
+                        THEN {right} - %(left_right_change)s
+                    WHEN {right} > %(gap_target_left)s
+                        THEN {right} - %(gap_size)s
+                    ELSE {right} END
+            WHERE {tree_id} = %(node_tree_id)s""",
+            {
+                "node_left": left,
+                "node_right": right,
+                "node_tree_id": getattr(node, self.tree_id_attr),
+                "level_change": level_change,
+                "left_right_change": left_right_change,
+                "new_tree_id": new_tree_id,
+                "gap_target_left": left - 1,
+                "gap_size": right - left + 1,
+            },
+            instance=node,
+        )
 
     def _make_child_root_node(self, node, new_tree_id=None):
         """
@@ -1130,7 +1125,6 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         if node == target:
             raise InvalidMove(_("A node may not be made a sibling of itself."))
 
-        opts = self.model._meta
         tree_id = getattr(node, self.tree_id_attr)
         target_tree_id = getattr(target, self.tree_id_attr)
 
@@ -1180,24 +1174,23 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             else:
                 raise ValueError(_("An invalid position was given: %s.") % position)
 
-            connection = self._get_connection(instance=node)
-            qn = connection.ops.quote_name
-
-            root_sibling_query = """
-            UPDATE {table}
-            SET {tree_id} = CASE
-                WHEN {tree_id} = %s
-                    THEN %s
-                ELSE {tree_id} + %s END
-            WHERE {tree_id} >= %s AND {tree_id} <= %s""".format(
-                table=qn(self.tree_model._meta.db_table),
-                tree_id=qn(opts.get_field(self.tree_id_attr).column),
-            )
-
-            cursor = connection.cursor()
-            cursor.execute(
-                root_sibling_query,
-                [tree_id, new_tree_id, shift, lower_bound, upper_bound],
+            self._execute_tree_sql(
+                """
+                UPDATE {table}
+                SET {tree_id} = CASE
+                    WHEN {tree_id} = %(node_tree_id)s
+                        THEN %(new_tree_id)s
+                    ELSE {tree_id} + %(shift)s END
+                WHERE {tree_id} >= %(lower_bound)s
+                  AND {tree_id} <= %(upper_bound)s""",
+                {
+                    "node_tree_id": tree_id,
+                    "new_tree_id": new_tree_id,
+                    "shift": shift,
+                    "lower_bound": lower_bound,
+                    "upper_bound": upper_bound,
+                },
+                instance=node,
             )
             setattr(node, self.tree_id_attr, new_tree_id)
 
@@ -1210,30 +1203,20 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         if self.tree_model._mptt_is_tracking:
             self.tree_model._mptt_track_tree_modified(tree_id)
         else:
-            connection = self._get_connection()
-            qn = connection.ops.quote_name
-
-            opts = self.model._meta
-            space_query = """
-            UPDATE {table}
-            SET {left} = CASE
-                    WHEN {left} > %s
-                        THEN {left} + %s
-                    ELSE {left} END,
-                {right} = CASE
-                    WHEN {right} > %s
-                        THEN {right} + %s
-                    ELSE {right} END
-            WHERE {tree_id} = %s
-              AND ({left} > %s OR {right} > %s)""".format(
-                table=qn(self.tree_model._meta.db_table),
-                left=qn(opts.get_field(self.left_attr).column),
-                right=qn(opts.get_field(self.right_attr).column),
-                tree_id=qn(opts.get_field(self.tree_id_attr).column),
-            )
-            cursor = connection.cursor()
-            cursor.execute(
-                space_query, [target, size, target, size, tree_id, target, target]
+            self._execute_tree_sql(
+                """
+                UPDATE {table}
+                SET {left} = CASE
+                        WHEN {left} > %(target)s
+                            THEN {left} + %(size)s
+                        ELSE {left} END,
+                    {right} = CASE
+                        WHEN {right} > %(target)s
+                            THEN {right} + %(size)s
+                        ELSE {right} END
+                WHERE {tree_id} = %(space_tree_id)s
+                  AND ({left} > %(target)s OR {right} > %(target)s)""",
+                {"target": target, "size": size, "space_tree_id": tree_id},
             )
 
     def _move_child_node(self, node, target, position):
@@ -1364,61 +1347,41 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         if left_right_change > 0:
             gap_size = -gap_size
 
-        connection = self._get_connection(instance=node)
-        qn = connection.ops.quote_name
-
-        opts = self.model._meta
         # The level update must come before the left update to keep
         # MySQL happy - left seems to refer to the updated value
         # immediately after its update has been specified in the query
         # with MySQL, but not with SQLite or Postgres.
-        move_subtree_query = """
-        UPDATE {table}
-        SET {level} = CASE
-                WHEN {left} >= %s AND {left} <= %s
-                  THEN {level} - %s
-                ELSE {level} END,
-            {left} = CASE
-                WHEN {left} >= %s AND {left} <= %s
-                  THEN {left} + %s
-                WHEN {left} >= %s AND {left} <= %s
-                  THEN {left} + %s
-                ELSE {left} END,
-            {right} = CASE
-                WHEN {right} >= %s AND {right} <= %s
-                  THEN {right} + %s
-                WHEN {right} >= %s AND {right} <= %s
-                  THEN {right} + %s
-                ELSE {right} END
-        WHERE {tree_id} = %s""".format(
-            table=qn(self.tree_model._meta.db_table),
-            level=qn(opts.get_field(self.level_attr).column),
-            left=qn(opts.get_field(self.left_attr).column),
-            right=qn(opts.get_field(self.right_attr).column),
-            tree_id=qn(opts.get_field(self.tree_id_attr).column),
-        )
-
-        cursor = connection.cursor()
-        cursor.execute(
-            move_subtree_query,
-            [
-                left,
-                right,
-                level_change,
-                left,
-                right,
-                left_right_change,
-                left_boundary,
-                right_boundary,
-                gap_size,
-                left,
-                right,
-                left_right_change,
-                left_boundary,
-                right_boundary,
-                gap_size,
-                tree_id,
-            ],
+        self._execute_tree_sql(
+            """
+            UPDATE {table}
+            SET {level} = CASE
+                    WHEN {left} >= %(node_left)s AND {left} <= %(node_right)s
+                      THEN {level} - %(level_change)s
+                    ELSE {level} END,
+                {left} = CASE
+                    WHEN {left} >= %(node_left)s AND {left} <= %(node_right)s
+                      THEN {left} + %(left_right_change)s
+                    WHEN {left} >= %(left_boundary)s AND {left} <= %(right_boundary)s
+                      THEN {left} + %(gap_size)s
+                    ELSE {left} END,
+                {right} = CASE
+                    WHEN {right} >= %(node_left)s AND {right} <= %(node_right)s
+                      THEN {right} + %(left_right_change)s
+                    WHEN {right} >= %(left_boundary)s AND {right} <= %(right_boundary)s
+                      THEN {right} + %(gap_size)s
+                    ELSE {right} END
+            WHERE {tree_id} = %(node_tree_id)s""",
+            {
+                "node_left": left,
+                "node_right": right,
+                "node_tree_id": tree_id,
+                "level_change": level_change,
+                "left_right_change": left_right_change,
+                "left_boundary": left_boundary,
+                "right_boundary": right_boundary,
+                "gap_size": gap_size,
+            },
+            instance=node,
         )
 
         # Update the node to be consistent with the updated
@@ -1464,37 +1427,24 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         self._create_space(width, space_target, new_tree_id)
 
         # Move the root node, making it a child node
-        connection = self._get_connection(instance=node)
-        qn = connection.ops.quote_name
-
-        opts = self.model._meta
-        move_tree_query = """
-        UPDATE {table}
-        SET {level} = {level} - %s,
-            {left} = {left} - %s,
-            {right} = {right} - %s,
-            {tree_id} = %s
-        WHERE {left} >= %s AND {left} <= %s
-          AND {tree_id} = %s""".format(
-            table=qn(self.tree_model._meta.db_table),
-            level=qn(opts.get_field(self.level_attr).column),
-            left=qn(opts.get_field(self.left_attr).column),
-            right=qn(opts.get_field(self.right_attr).column),
-            tree_id=qn(opts.get_field(self.tree_id_attr).column),
-        )
-
-        cursor = connection.cursor()
-        cursor.execute(
-            move_tree_query,
-            [
-                level_change,
-                left_right_change,
-                left_right_change,
-                new_tree_id,
-                left,
-                right,
-                tree_id,
-            ],
+        self._execute_tree_sql(
+            """
+            UPDATE {table}
+            SET {level} = {level} - %(level_change)s,
+                {left} = {left} - %(left_right_change)s,
+                {right} = {right} - %(left_right_change)s,
+                {tree_id} = %(new_tree_id)s
+            WHERE {left} >= %(node_left)s AND {left} <= %(node_right)s
+              AND {tree_id} = %(node_tree_id)s""",
+            {
+                "node_left": left,
+                "node_right": right,
+                "node_tree_id": tree_id,
+                "level_change": level_change,
+                "left_right_change": left_right_change,
+                "new_tree_id": new_tree_id,
+            },
+            instance=node,
         )
 
         # Update the former root node to be consistent with the updated
