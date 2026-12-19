@@ -3201,6 +3201,25 @@ class DraggableMPTTAdminTestCase(TreeTestCase):
         self.assertIsNone(p1.parent)
         self.assertIsNone(p3.parent)
 
+    def test_move_node_needs_new_parent_in_queryset(self):
+        p1 = Person.objects.create(name="Franz")
+        p2 = Person.objects.create(name="Fritz")
+        p3 = Person.objects.create(name="Hans", parent=p2)
+        model_admin = site._registry[Person]
+        get_queryset = model_admin.get_queryset
+
+        with unittest.mock.patch.object(
+            model_admin,
+            "get_queryset",
+            lambda request: get_queryset(request).exclude(pk=p2.pk),
+        ):
+            # p3 is visible, but moving next to it would put p1 below p2
+            self.assertContains(self.move(p1, p3, "left"), "FAIL, no permission.")
+
+        p1.refresh_from_db()
+        self.assertIsNone(p1.parent)
+        self.assertContains(self.move(p1, p3, "left"), "OK, moved.")
+
     def test_move_node_malformed_pk(self):
         node = UUIDNode.objects.create(name="node")
         for cut_item, pasted_on in [("abc", node.pk), (node.pk, "abc")]:

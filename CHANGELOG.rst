@@ -5,6 +5,10 @@ Change log
 Next version
 ============
 
+- ``DraggableMPTTAdmin`` also requires the new parent of a node moved
+  "left" or "right" of another node to be in the admin's ``get_queryset()``.
+  Before, admins restricting ``get_queryset()`` to a subtree let users move
+  nodes below a parent hidden from them.
 - ``MPTTModel.delete()`` corrupted the tree when the node's row was already
   gone, e.g. when deleting a list of nodes containing a node and one of its
   descendants, or two instances of the same node. It closed a gap using the
