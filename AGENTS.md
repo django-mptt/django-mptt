@@ -2,9 +2,10 @@
 
 ## Project status
 
-Officially unmaintained but kept alive on a best-effort basis. The goal is
-compatibility with supported Django/Python versions and fixing bugs that have
-a clear, self-contained reproduction. New features will not be added.
+Maintained on a best-effort basis; the README recommends django-tree-queries
+for new projects. The goal is compatibility with supported Django/Python
+versions and fixing bugs that have a clear, self-contained reproduction. New
+features will not be added.
 
 The fundamental limitation of MPTT is write amplification: every insert,
 move, or delete touches many rows. This makes concurrent writes, bulk
