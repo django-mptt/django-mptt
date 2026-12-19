@@ -5,6 +5,16 @@ Change log
 Next version
 ============
 
+0.23.2 (unreleased)
+===================
+
+- ``MPTTModel.save()``, ``MPTTModel.delete()`` and ``TreeManager.move_node()``
+  reload the tree fields without instantiating the model. With
+  ``refresh_from_db()``, a custom ``__init__`` or a ``post_init`` handler
+  reading another field made Django copy that field's database value over
+  unsaved changes, which were then lost when moving the node to another
+  parent.
+
 0.23.1 (2026-12-18)
 ===================
 

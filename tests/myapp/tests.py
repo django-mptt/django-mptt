@@ -16,7 +16,7 @@ from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.exceptions import PermissionDenied
 from django.db.models import Index, ProtectedError, Q, RestrictedError
 from django.db.models.query_utils import DeferredAttribute
-from django.db.models.signals import post_delete
+from django.db.models.signals import post_delete, post_init
 from django.template import Context, Template, TemplateSyntaxError
 from django.test import RequestFactory, TestCase, override_settings
 from model_bakery import baker
@@ -4360,3 +4360,51 @@ class StaleInstanceMoveTests(TreeTestCase):
         other.move_to(self.get("x"), "first-child")
         self.assertTreeConsistent()
         self.assertEqual(self.get("other").parent, self.get("x"))
+
+
+class RefreshKeepsUnsavedChangesTestCase(TreeTestCase):
+    """
+    Refreshing the tree fields before a move must not overwrite other fields
+    which were changed in memory, even when something reads them while an
+    instance is initialized (a custom __init__ or a post_init handler).
+    """
+
+    def setUp(self):
+        self.a = Genre.objects.create(name="a")
+        self.b = Genre.objects.create(name="b")
+        self.child = Genre.objects.create(name="child", parent=self.a)
+
+        def read_name(sender, instance, **kwargs):
+            instance.name
+
+        post_init.connect(read_name, sender=Genre)
+        self.addCleanup(post_init.disconnect, read_name, sender=Genre)
+
+    def assertMovedTree(self):
+        a, b, child = self.a.pk, self.b.pk, self.child.pk
+        self.assertTreeEqual(
+            Genre.objects.all(),
+            f"""
+            {a} - 1 0 1 2
+            {b} - 2 0 1 4
+            {child} {b} 2 1 2 3
+            """,
+        )
+
+    def test_save_with_new_parent(self):
+        child = Genre.objects.get(pk=self.child.pk)
+        child.name = "renamed"
+        child.parent = self.b
+        child.save()
+        self.assertEqual(child.name, "renamed")
+        self.assertEqual(Genre.objects.get(pk=child.pk).name, "renamed")
+        self.assertMovedTree()
+
+    def test_move_node(self):
+        child = Genre.objects.get(pk=self.child.pk)
+        child.name = "renamed"
+        Genre.objects.move_node(child, self.b)
+        self.assertEqual(child.name, "renamed")
+        self.assertEqual(Genre.objects.get(pk=child.pk).name, "renamed")
+        self.assertEqual(Genre.objects.get(pk=child.pk).parent, self.b)
+        self.assertMovedTree()

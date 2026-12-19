@@ -733,7 +733,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         fields = [self.left_attr, self.right_attr, self.tree_id_attr, self.level_attr]
         if include_parent:
             fields.append(self.parent_attr)
-        node.refresh_from_db(fields=fields)
+        node._mptt_refresh_fields(fields)
         if include_parent:
             node._mptt_cached_fields[self.parent_attr] = (
                 node._mptt_meta.get_raw_field_value(node, self.parent_attr)

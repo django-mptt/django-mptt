@@ -1017,8 +1017,8 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                     # in _make_sibling_of_root_node corrupts the tree (#687).
                     # Skip inside delay_mptt_updates(): the tracking layer
                     # manages tree state there independently.
-                    self.refresh_from_db(
-                        fields=[
+                    self._mptt_refresh_fields(
+                        [
                             opts.left_attr,
                             opts.right_attr,
                             opts.tree_id_attr,
@@ -1184,7 +1184,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                 self._mptt_meta.left_attr,
                 self._mptt_meta.tree_id_attr,
             ]
-            self.refresh_from_db(fields=fields_to_refresh)
+            self._mptt_refresh_fields(fields_to_refresh)
         except self.__class__.DoesNotExist:
             # In case the object was already deleted, we don't want to throw an exception
             pass
@@ -1205,6 +1205,25 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         return result
 
     delete.alters_data = True
+
+    def _mptt_refresh_fields(self, fields):
+        """
+        Load the given fields from the database. Unlike ``refresh_from_db()``
+        this doesn't instantiate the model: a custom ``__init__`` or a
+        ``post_init`` handler reading another (deferred) field there would
+        make ``refresh_from_db()`` copy that field's database value over
+        unsaved changes, too.
+        """
+        attnames = [self._meta.get_field(field).attname for field in fields]
+        values = (
+            type(self)
+            ._base_manager.using(self._state.db)
+            .filter(pk=self.pk)
+            .values(*attnames)
+            .get()
+        )
+        for attname, value in values.items():
+            setattr(self, attname, value)
 
     def _mptt_refresh(self):
         if not self.pk:
