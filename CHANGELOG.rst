@@ -5,9 +5,6 @@ Change log
 Next version
 ============
 
-0.23.2 (unreleased)
-===================
-
 - ``MPTTModel.save()``, ``MPTTModel.delete()`` and ``TreeManager.move_node()``
   reload the tree fields without instantiating the model. With
   ``refresh_from_db()``, a custom ``__init__`` or a ``post_init`` handler

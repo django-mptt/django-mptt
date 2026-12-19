@@ -45,8 +45,8 @@ risky. See `README.rst` and `docs/models.rst` for the documented caveats.
 - Not automatic; a human runs `make-release` (in `~/_dotfiles/bin`), which
   bumps `mptt/__init__.py`, dates the CHANGELOG section, commits, tags and
   pushes; the tag triggers the PyPI publish workflow.
-- Keep a `0.NN (unreleased)` heading directly below "Next version" so
-  `make-release` picks it up as the default version. Dry run:
+- Don't add or change version headings in the CHANGELOG; add entries under
+  "Next version" only, `make-release` bumps the headings. Dry run:
   `make-release --dry-run`.
 
 ### Linting
