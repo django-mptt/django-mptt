@@ -1155,7 +1155,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         else:
             if position == "left":
                 if target_tree_id > tree_id:
-                    left_sibling = target.get_previous_sibling()
+                    left_sibling = target._get_sibling(False, manager=self)
                     if node == left_sibling:
                         return
                     new_tree_id = getattr(left_sibling, self.tree_id_attr)
@@ -1171,7 +1171,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
                     lower_bound, upper_bound = tree_id, target_tree_id
                     shift = -1
                 else:
-                    right_sibling = target.get_next_sibling()
+                    right_sibling = target._get_sibling(True, manager=self)
                     if node == right_sibling:
                         return
                     new_tree_id = getattr(right_sibling, self.tree_id_attr)
