@@ -4305,6 +4305,84 @@ class FilteredDefaultManagerTests(TreeTestCase):
         self.assertEqual([node.name for node in root.get_children()], ["visible"])
         self.assertEqual([node.name for node in root.get_descendants()], ["visible"])
 
+    def root_names(self):
+        return [name for name, *_ in self.tree()]
+
+    def test_move_root_left_past_hidden_root(self):
+        a = FilteredDefaultManagerModel.objects.create(name="a")
+        FilteredDefaultManagerModel.objects.create(name="b", visible=False)
+        c = FilteredDefaultManagerModel.objects.create(name="c")
+
+        a.move_to(c, "left")
+
+        self.assertEqual(self.root_names(), ["b", "a", "c"])
+
+    def test_move_root_right_past_hidden_root(self):
+        a = FilteredDefaultManagerModel.objects.create(name="a")
+        FilteredDefaultManagerModel.objects.create(name="b", visible=False)
+        c = FilteredDefaultManagerModel.objects.create(name="c")
+
+        c.move_to(a, "right")
+
+        self.assertEqual(self.root_names(), ["a", "c", "b"])
+
+
+class UnorderedManagerSiblingTests(TreeTestCase):
+    """
+    ``Person.objects`` returns a queryset without tree ordering. Sibling
+    lookups and root moves must not depend on the manager's ordering.
+    Nodes are inserted from the right, so pk order is the reverse of tree
+    order.
+    """
+
+    def create_reversed(self, names, parent=None):
+        node = Person.objects.create(name=names[-1], parent=parent)
+        for name in reversed(names[:-1]):
+            new = Person(name=name)
+            new.insert_at(node, "left", save=True)
+            node = new
+
+    def get(self, name):
+        return Person.objects.get(name=name)
+
+    def root_names(self):
+        return list(
+            Person._tree_manager._unfiltered()
+            .filter(parent=None)
+            .values_list("name", flat=True)
+        )
+
+    def test_child_siblings(self):
+        root = Person.objects.create(name="root")
+        self.create_reversed(["a", "b", "c"], parent=root)
+
+        self.assertEqual(self.get("a").get_next_sibling().name, "b")
+        self.assertEqual(self.get("c").get_previous_sibling().name, "b")
+        self.assertIsNone(self.get("c").get_next_sibling())
+        self.assertIsNone(self.get("a").get_previous_sibling())
+
+    def test_root_siblings(self):
+        self.create_reversed(["T1", "T2", "T3"])
+
+        self.assertEqual(self.get("T1").get_next_sibling().name, "T2")
+        self.assertEqual(self.get("T3").get_previous_sibling().name, "T2")
+
+    def test_move_root_right(self):
+        self.create_reversed(["T1", "T2", "T3", "T4"])
+
+        self.get("T4").move_to(self.get("T1"), "right")
+
+        self.assertEqual(self.root_names(), ["T1", "T4", "T2", "T3"])
+
+    def test_move_root_right_in_memory_tree_id(self):
+        self.create_reversed(["T1", "T2", "T3", "T4"])
+        t3 = self.get("T3")
+
+        t3.move_to(self.get("T1"), "right")
+
+        self.assertEqual(self.root_names(), ["T1", "T3", "T2", "T4"])
+        self.assertEqual(t3.tree_id, 2)
+
 
 class StaleInstanceMoveTests(TreeTestCase):
     """

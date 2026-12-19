@@ -707,22 +707,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         Returns this model instance's next sibling in the tree, or
         ``None`` if it doesn't have a next sibling.
         """
-        qs = self._db_tree_manager.filter(*filter_args, **filter_kwargs)
-        if self.is_root_node():
-            qs = self._db_tree_manager._mptt_filter(
-                qs,
-                parent=None,
-                tree_id__gt=self._mpttfield("tree_id"),
-            )
-        else:
-            qs = self._db_tree_manager._mptt_filter(
-                qs,
-                parent__pk=getattr(self, self._mptt_meta.parent_attr + "_id"),
-                left__gt=self._mpttfield("right"),
-            )
-
-        siblings = qs[:1]
-        return (siblings and siblings[0]) or None
+        return self._get_sibling(True, filter_args, filter_kwargs)
 
     @raise_if_unsaved
     def get_previous_sibling(self, *filter_args, **filter_kwargs):
@@ -730,25 +715,36 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         Returns this model instance's previous sibling in the tree, or
         ``None`` if it doesn't have a previous sibling.
         """
-        opts = self._mptt_meta
-        qs = self._db_tree_manager.filter(*filter_args, **filter_kwargs)
-        if self.is_root_node():
-            qs = self._db_tree_manager._mptt_filter(
-                qs,
-                parent=None,
-                tree_id__lt=self._mpttfield("tree_id"),
-            )
-            qs = qs.order_by("-" + opts.tree_id_attr)
-        else:
-            qs = self._db_tree_manager._mptt_filter(
-                qs,
-                parent__pk=getattr(self, opts.parent_attr + "_id"),
-                right__lt=self._mpttfield("left"),
-            )
-            qs = qs.order_by("-" + opts.right_attr)
+        return self._get_sibling(False, filter_args, filter_kwargs)
 
-        siblings = qs[:1]
-        return (siblings and siblings[0]) or None
+    def _get_sibling(self, after, filter_args=(), filter_kwargs=None, manager=None):
+        """
+        Returns the next (``after``) or previous sibling, or ``None``.
+
+        Tree writes pass their unfiltered ``manager``, so that siblings
+        hidden by the default manager's filter are found too (#853).
+        """
+        opts = self._mptt_meta
+        tm = manager or self._db_tree_manager
+        qs = tm.filter(*filter_args, **(filter_kwargs or {}))
+        if self.is_root_node():
+            siblings = {"parent": None}
+            tree_id = self._mpttfield("tree_id")
+            bound = {"tree_id__gt": tree_id} if after else {"tree_id__lt": tree_id}
+            order = opts.tree_id_attr
+        else:
+            siblings = {"parent__pk": getattr(self, opts.parent_attr + "_id")}
+            bound = (
+                {"left__gt": self._mpttfield("right")}
+                if after
+                else {"right__lt": self._mpttfield("left")}
+            )
+            # Siblings don't overlap, so lft and rght give the same order.
+            order = opts.left_attr
+        qs = tm._mptt_filter(qs, **siblings, **bound)
+        # Order explicitly: the order decides which node is returned, and a
+        # custom get_queryset() may not keep the tree order.
+        return qs.order_by(order if after else "-" + order).first()
 
     @raise_if_unsaved
     def get_root(self):
