@@ -53,7 +53,7 @@ Next version
   plain Django (#871).
 - ``MPTTModel.save()`` inside ``delay_mptt_updates()`` closed the gap of a
   root node made a child even if the save failed, giving two trees the same
-  ``tree_id``. The gap is now only closed after a successful save (#871).
+  ``tree_id``. The gap is now left open, see below (#871).
 - ``MPTTModel.save()`` of a node prepared with ``insert_node(save=False)``
   whose ``post_save`` handler raised left the node looking unsaved to
   django-mptt; saving it again raised ``InvalidMove`` (#871).
@@ -86,6 +86,42 @@ Next version
   ``update_fields`` (a later save still moves it), and skips the save for an
   empty ``update_fields`` like Django's ``Model.save()``, which also no
   longer sends ``pre_save``/``post_save`` (#878).
+- ``MPTTModel.save()`` corrupted the tree when it moved a node which had been
+  changed from a root node to a child node through another instance since it
+  was loaded: it reloaded the node's position but not its old parent, and
+  moved the node as if it was still a root node. After a
+  ``refresh_from_db()`` it could raise ``InvalidMove`` instead. The old
+  parent is now reloaded too, in the same query.
+- ``MPTTModel.save()`` corrupted the tree instead of raising ``InvalidMove``
+  when the parent was set to another, outdated instance of the node itself.
+- ``MPTTModel.save(update_fields=[...])`` with an ``order_insertion_by`` field
+  but without the parent moved a node with a changed parent below the new
+  parent without writing ``parent_id``. The parent is now saved as well.
+- ``TreeManager.delay_mptt_updates()``: saving or moving an outdated instance
+  inside the block, even just renaming it, wrote its old position and parent
+  back, and ``save(update_fields=["parent"])`` lost the node's new position.
+  The rebuild then left a broken tree or raised ``RuntimeError``. Saves and
+  moves now go by the stored position and parent, as outside the block, which
+  costs one to three more queries by primary key per moved node.
+- ``TreeManager.delay_mptt_updates()``: moving a node below itself or one of
+  its descendants inside the block now raises ``InvalidMove``. Before, the
+  nodes ended up in a cycle without a root node, which ``rebuild()`` can't
+  repair.
+- ``MPTTModel.save()`` making a root node a child inside
+  ``delay_mptt_updates()`` now sends ``node_moved``, like all other moves, and
+  no longer renumbers the trees after it: like outside the block, its former
+  ``tree_id`` stays unused.
+- ``TreeManager.move_node()`` (``move_to()``) and ``insert_node()``
+  (``insert_at()``) with ``left`` or ``right`` used the target's parent in
+  memory. If that was outdated or not saved yet, the node ended up below the
+  wrong parent, or the tree was corrupted. The stored parent is now used.
+- ``MPTTModel.save()`` no longer writes the tree fields again when it moves a
+  node, so ``pre_save`` and ``post_save`` receivers get ``update_fields`` for
+  moves too, as they already did for all other saves of existing nodes.
+- ``MPTTModel.save()``, ``delete()`` and ``TreeManager.insert_node()`` raised
+  ``InvalidMove`` or ``TypeError`` for valid writes, ``delete()`` even after
+  deleting the row, when instances reachable through cached parents were
+  outdated, deleted or had an unsaved invalid parent.
 - ``{% drilldown_tree_for_node %}`` raised ``LookupError`` for an unknown model
   in ``count app_label.Model.field`` and ``ValueError`` for a spec without
   exactly two dots, instead of ``TemplateSyntaxError``. Its check for an

@@ -994,7 +994,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                     setattr(self, opts.right_attr, left + 1)
                     setattr(self, opts.level_attr, parent._mpttfield("level") + 1)
                     setattr(self, opts.tree_id_attr, parent._mpttfield("tree_id"))
-                    _tm._post_insert_update_cached_parent_right(parent, 2)
+                    _tm._post_insert_update_cached_parent_right(parent, 2, self)
                 else:
                     setattr(self, opts.left_attr, 1)
                     setattr(self, opts.right_attr, 2)
@@ -1120,45 +1120,35 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         """
         opts = self._mptt_meta
         do_updates = self.__class__._mptt_updates_enabled
-        track_updates = self.__class__._mptt_is_tracking
         moved = False
         parent_id = opts.get_raw_field_value(self, opts.parent_attr)
-        collapse_old_tree = None
+        update_fields = kwargs.get("update_fields", args[3] if len(args) > 3 else None)
+        parent_names = {
+            opts.parent_attr,
+            self._meta.get_field(opts.parent_attr).attname,
+        }
         if existing:
-            old_parent_id = self._mptt_cached_fields[opts.parent_attr]
-            same_order = change is None
-            if not do_updates and change == "order":
-                # The rebuild at the end of delay_mptt_updates() sorts the
-                # node in.
-                same_order = True
+            if change == "order" and not do_updates:
+                # Inside delay_mptt_updates(): the rebuild at the end sorts the
+                # node in. It needs the stored tree_id, the instance's may be
+                # outdated.
+                self._mptt_refresh_fields(opts.tree_fields)
                 self.__class__._mptt_track_tree_modified(self._mpttfield("tree_id"))
-            elif not do_updates and change == "parent" and old_parent_id is None:
-                # the old tree no longer exists, so we need to collapse it.
-                collapse_old_tree = self._mpttfield("tree_id")
-                parent = getattr(self, opts.parent_attr)
-                tree_id = parent._mpttfield("tree_id")
-                left = parent._mpttfield("left") + 1
-                self.__class__._mptt_track_tree_modified(tree_id)
-                setattr(self, opts.tree_id_attr, tree_id)
-                setattr(self, opts.left_attr, left)
-                setattr(self, opts.right_attr, left + 1)
-                setattr(self, opts.level_attr, parent._mpttfield("level") + 1)
-                _tm._move_descendants_to_tree(self, tree_id)
-                same_order = True
-
-            if not same_order:
+            elif change is not None:
                 moved = True
                 parent = getattr(self, opts.parent_attr)
-                if not track_updates:
-                    # Refresh MPTT tree fields of this node and of the new
-                    # parent from the database before moving. Another save may
-                    # have reshuffled tree_ids (#687) or shifted parent.rght
-                    # (#872) since the instances were loaded; using stale
-                    # in-memory values corrupts the tree. Skip inside
-                    # delay_mptt_updates(): the tracking layer manages tree
-                    # state there independently.
-                    self._mptt_refresh_fields(opts.tree_fields, parent)
-                opts.set_raw_field_value(self, opts.parent_attr, old_parent_id)
+                # Refresh MPTT tree fields of this node and of the new parent
+                # from the database before moving. Another save may have
+                # reshuffled tree_ids (#687) or shifted parent.rght (#872)
+                # since the instances were loaded; using stale in-memory
+                # values corrupts the tree.
+                # The old parent has to match the reloaded position too: it
+                # decides whether the node is moved as a root or as a child,
+                # and another instance may have moved it since. The new one is
+                # put back below.
+                self._mptt_refresh_fields(
+                    opts.tree_fields, parent, own_fields=(opts.parent_attr,)
+                )
                 try:
                     right_sibling = opts.get_ordered_insertion_target(self, parent)
 
@@ -1180,13 +1170,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                         )
 
                     if right_sibling:
-                        _tm._move_node(
-                            self,
-                            right_sibling,
-                            "left",
-                            save=False,
-                            refresh_target=False,
-                        )
+                        _tm._move_node(self, right_sibling, "left")
                     else:
                         # Default movement
                         if parent_id is None:
@@ -1195,59 +1179,52 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                                 rightmost_sibling = root_nodes.exclude(
                                     pk=self.pk
                                 ).order_by("-" + opts.tree_id_attr)[0]
-                                _tm._move_node(
-                                    self,
-                                    rightmost_sibling,
-                                    "right",
-                                    save=False,
-                                    refresh_target=False,
-                                )
+                                _tm._move_node(self, rightmost_sibling, "right")
                             except IndexError:
                                 pass
                         else:
-                            _tm._move_node(self, parent, "last-child", save=False)
+                            _tm._move_node(self, parent, "last-child")
 
                     if parent_id is not None and update_cached_parent:
                         # Update rght of cached parent
                         right_shift = 2 * (self.get_descendant_count() + 1)
                         self._tree_manager._post_insert_update_cached_parent_right(
-                            parent, right_shift
+                            parent, right_shift, self
                         )
                 finally:
                     # Make sure the new parent is always
                     # restored on the way out in case of errors.
                     opts.set_raw_field_value(self, opts.parent_attr, parent_id)
+
+            # Write only the user's fields, never the tree fields: the tree SQL
+            # has written them, the instance's may be outdated.
+            if moved:
+                if update_fields is None:
+                    deferred_fields = self.get_deferred_fields()
+                    update_fields = [
+                        name
+                        for name in self._get_user_field_names()
+                        if self._meta.get_field(name).attname not in deferred_fields
+                    ]
+                elif parent_names.isdisjoint(update_fields):
+                    # The node moves because an order_insertion_by field is in
+                    # update_fields. The move goes below the instance's parent,
+                    # so that has to be written as well (#878).
+                    update_fields = [*update_fields, opts.parent_attr]
             else:
-                opts.set_raw_field_value(self, opts.parent_attr, parent_id)
-                if not track_updates:
-                    # Write only the user's fields, never the tree fields, and
-                    # not the parent either: without a move, an outdated
+                if update_fields is None:
+                    update_fields = self._get_user_field_names()
+                if not self.__dict__.pop("_mptt_parent_moved", False):
+                    # Not the parent either: without a move, an outdated
                     # instance would put back its old parent while the tree
                     # fields keep the position from the database (#878).
-                    update_fields = kwargs.get(
-                        "update_fields", args[3] if len(args) > 3 else None
-                    )
-                    parent_names = (
-                        set()
-                        if self.__dict__.pop("_mptt_parent_moved", False)
-                        else {
-                            opts.parent_attr,
-                            self._meta.get_field(opts.parent_attr).attname,
-                        }
-                    )
-                    fields = [
-                        name
-                        for name in (
-                            self._get_user_field_names()
-                            if update_fields is None
-                            else update_fields
-                        )
-                        if name not in parent_names
+                    update_fields = [
+                        name for name in update_fields if name not in parent_names
                     ]
-                    if len(args) > 3:
-                        args = (*args[:3], fields, *args[4:])
-                    else:
-                        kwargs["update_fields"] = fields
+            if len(args) > 3:
+                args = (*args[:3], update_fields, *args[4:])
+            else:
+                kwargs["update_fields"] = update_fields
 
         else:
             # new node, do an insert
@@ -1283,7 +1260,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                         # here instead of in TreeManager.insert_node()
                         right_shift = 2 * (self.get_descendant_count() + 1)
                         self._tree_manager._post_insert_update_cached_parent_right(
-                            parent, right_shift
+                            parent, right_shift, self
                         )
                 else:
                     # Default insertion
@@ -1291,10 +1268,6 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                         parent, position="last-child", allow_existing_pk=True
                     )
         super().save(*args, **kwargs)
-        # Only after a successful save: closing the gap of a node that is
-        # still a root in the database would duplicate tree_ids (#871).
-        if collapse_old_tree is not None:
-            _tm._create_tree_space(collapse_old_tree, -1)
         return moved
 
     def delete(self, *args, **kwargs):
@@ -1338,16 +1311,17 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             result = super().delete(*args, **kwargs)
         parent = cached_field_value(self, self._mptt_meta.parent_attr)
         if parent:
-            _tm._post_insert_update_cached_parent_right(parent, -tree_width)
+            _tm._post_insert_update_cached_parent_right(parent, -tree_width, self)
 
         return result
 
     delete.alters_data = True
 
-    def _mptt_refresh_fields(self, fields, *others, using=None):
+    def _mptt_refresh_fields(self, fields, *others, own_fields=(), using=None):
         """
         Load the given fields of this node, and of the saved nodes in
-        ``others``, from the database in one query. Unlike
+        ``others``, from the database in one query. ``own_fields`` are only
+        loaded for this node, the others may have unsaved changes there. Unlike
         ``refresh_from_db()`` this doesn't instantiate the model: a custom
         ``__init__`` or a ``post_init`` handler reading another (deferred)
         field there would make ``refresh_from_db()`` copy that field's
@@ -1356,21 +1330,23 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         by default this node's database.
         """
         attnames = [self._meta.get_field(field).attname for field in fields]
-        nodes = {self.pk: self}
-        for other in others:
-            if other is not None and other.pk is not None:
-                nodes.setdefault(other.pk, other)
+        own_attnames = [self._meta.get_field(field).attname for field in own_fields]
+        # A list, not a dict by pk: a node's new parent may be another instance
+        # of the same node, which has to be reloaded for the move to be refused.
+        nodes = [self, *(o for o in others if o is not None and o.pk is not None)]
         rows = (
             self._tree_manager.tree_model._base_manager.using(using or self._state.db)
-            .filter(pk__in=nodes)
-            .values("pk", *attnames)
+            .filter(pk__in={node.pk for node in nodes})
+            .values("pk", *attnames, *own_attnames)
         )
         found = False
         for row in rows:
-            node = nodes[row.pop("pk")]
-            found = found or node is self
-            for attname, value in row.items():
-                setattr(node, attname, value)
+            for node in nodes:
+                if node.pk != row["pk"]:
+                    continue
+                found = found or node is self
+                for attname in (*attnames, *own_attnames) if node is self else attnames:
+                    setattr(node, attname, row[attname])
         if not found:
             raise type(self).DoesNotExist(
                 f"{type(self)._meta.object_name} matching query does not exist."

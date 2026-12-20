@@ -600,7 +600,12 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         # could wrap. With save=True a failure rolls back both the space and
         # the node's in-memory state, so retrying means repeating the call.
         with self._atomic_tree_write(node) if save else contextlib.nullcontext():
-            self._prepare_insert(node, target, position, refresh_target)
+            with (
+                self._stored_position(target, position)
+                if refresh_target
+                else contextlib.nullcontext()
+            ):
+                self._prepare_insert(node, target, position)
             if save:
                 node.save()
         return node
@@ -619,16 +624,43 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         ):
             yield
 
-    def _prepare_insert(self, node, target, position, refresh_target):
+    @contextlib.contextmanager
+    def _stored_position(self, target, position):
+        """
+        Reloads the tree fields of ``target``, which may be outdated, and for
+        ``left`` and ``right`` also its parent, as that becomes the parent of
+        the node placed next to it. An unsaved change of the target's parent
+        doesn't count for that, and is put back at the end of the block.
+        """
+        if target is None or not target.pk:
+            yield
+            return
+        if position not in ("left", "right"):
+            self._refresh_tree_fields(target)
+            yield
+            return
+        field = target._meta.get_field(self.parent_attr)
+        unsaved = (
+            field.attname in target.__dict__
+            and target.__dict__[field.attname]
+            != target._mptt_cached_fields[self.parent_attr]
+        )
+        parent_id = target.__dict__.get(field.attname)
+        parent = cached_field_value(target, self.parent_attr)
+        self._refresh_tree_fields(target, include_parent=True)
+        try:
+            yield
+        finally:
+            if unsaved:
+                setattr(target, field.attname, parent_id)
+                if parent is not None:
+                    setattr(target, self.parent_attr, parent)
+
+    def _prepare_insert(self, node, target, position):
         """
         Sets the tree fields of ``node`` for ``insert_node()`` and makes
         space for it.
         """
-        if target is not None and refresh_target and target.pk:
-            # Ensure mptt values on target are not stale. From this manager's
-            # database, the target may come from a replica.
-            target._mptt_refresh_fields(target._mptt_meta.tree_fields, using=self.db)
-
         if target is None:
             tree_id = self._get_next_tree_id()
             self._set_tree_position(node, 1, 2, 0, tree_id, None)
@@ -661,40 +693,22 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             self._set_tree_position(node, -left, -left + 1, -level, tree_id, parent)
 
             if parent:
-                self._post_insert_update_cached_parent_right(parent, right_shift)
+                self._post_insert_update_cached_parent_right(parent, right_shift, node)
 
         # Tells save() to keep the tree fields set up above.
         node._mptt_insert_prepared = True
 
     @unfiltered_manager
-    def _move_node(
-        self, node, target, position="last-child", save=True, refresh_target=True
-    ):
+    def _move_node(self, node, target, position="last-child"):
+        """
+        Moves ``node``. Its tree fields and parent, and the ones of
+        ``target``, must be the stored ones, callers reload them.
+        """
         # The node is moved now, the next save() has to write its parent even
         # though it sees no change any more (#878).
         node._mptt_parent_moved = True
         if self.tree_model._mptt_is_tracking:
-            # delegate to insert_node and clean up the gaps later. The tree
-            # the node is leaving needs a rebuild too, otherwise the gap
-            # stays in its ancestors' rght values (#483).
-            self.tree_model._mptt_track_tree_modified(getattr(node, self.tree_id_attr))
-            node = self.insert_node(
-                node,
-                target,
-                position=position,
-                save=False,
-                allow_existing_pk=True,
-                refresh_target=refresh_target,
-            )
-            self._move_descendants_to_tree(node, getattr(node, self.tree_id_attr))
-            # The node has its new place already. Without this, save() would
-            # see a changed parent and move it again to the default position.
-            node._mptt_cached_fields[self.parent_attr] = (
-                node._mptt_meta.get_raw_field_value(node, self.parent_attr)
-            )
-            if save:
-                node.save()
-            return node
+            self._move_node_delayed(node, target, position)
         else:
             if target is None:
                 if node.is_child_node():
@@ -707,30 +721,68 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
                 else:
                     self._move_child_node(node, target, position)
 
-    @unfiltered_manager
-    def _move_descendants_to_tree(self, node, tree_id):
+    def _move_node_delayed(self, node, target, position):
         """
-        Inside ``delay_mptt_updates()`` moves only update the moved node.
-        Give its descendants the node's new ``tree_id`` too and mark that
-        tree as modified, otherwise the partial rebuilds find them in
-        neither tree. Uses the parent links, the other tree fields may be
-        outdated while tracking.
+        ``_move_node()`` inside ``delay_mptt_updates()``. The rebuild at the
+        end of the block goes by the parent links and finds the nodes of a
+        tree by their ``tree_id``. So these two always have to be right in the
+        database, and are written here, for the descendants too. The other
+        tree fields only matter for the order of siblings until then.
         """
-        moved = 0
-        parents = [node.pk]
-        while parents:
-            parents = list(
-                self._mptt_filter(parent__in=parents).values_list("pk", flat=True)
+        if target is None:
+            if node.is_root_node():
+                return
+            new_parent = None
+        elif position in ("left", "right"):
+            if node == target:
+                raise InvalidMove(_("A node may not be made a sibling of itself."))
+            new_parent = getattr(target, self.parent_attr)
+        else:
+            if node == target:
+                raise InvalidMove(_("A node may not be made a child of itself."))
+            new_parent = target
+
+        # By the parent links, lft and rght are outdated while tracking.
+        descendants = []
+        seen = {node.pk}  # Broken trees may contain cycles.
+        pks = [node.pk]
+        while pks:
+            children = self._mptt_filter(parent__in=pks).values_list("pk", flat=True)
+            pks = [pk for pk in children if pk not in seen]
+            seen.update(pks)
+            if pks:
+                descendants.append(pks)
+        if new_parent is not None and new_parent.pk in seen:
+            # Also if it's the node itself: next to one of its children.
+            raise InvalidMove(
+                _("A node may not be made a child of any of its descendants.")
             )
-            if parents:
-                moved += self._mptt_update(
-                    self._mptt_filter(pk__in=parents).exclude(
-                        **{self.tree_id_attr: tree_id}
-                    ),
-                    tree_id=tree_id,
-                )
-        if moved:
+
+        if node.is_child_node():
+            # The tree the node is leaving needs a rebuild too, otherwise the
+            # gap stays in its ancestors' rght values (#483). Before making
+            # space for a new tree, which changes the tracked tree ids like the
+            # stored ones.
+            self.tree_model._mptt_track_tree_modified(getattr(node, self.tree_id_attr))
+        self._prepare_insert(node, target, position)
+        del node._mptt_insert_prepared
+        opts = self.model._mptt_meta
+        self.filter(pk=node.pk).update(
+            **{field: getattr(node, field) for field in opts.tree_fields},
+            **{self.parent_attr: new_parent},
+        )
+        # (A node without descendants is right already if it's a root now, or
+        # _prepare_insert() has marked the tree as modified.)
+        if descendants:
+            tree_id = getattr(node, self.tree_id_attr)
+            for pks in descendants:
+                self._mptt_update(self.filter(pk__in=pks), tree_id=tree_id)
             self.tree_model._mptt_track_tree_modified(tree_id)
+        # Without this, save() would see a changed parent and move the node
+        # again to the default position.
+        node._mptt_cached_fields[self.parent_attr] = opts.get_raw_field_value(
+            node, self.parent_attr
+        )
 
     def move_node(self, node, target, position="last-child"):
         """
@@ -761,21 +813,17 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             # it was loaded from (#875).
             node._mptt_use_write_db()
             return self.db_manager(node._state.db).move_node(node, target, position)
-        if not self.tree_model._mptt_is_tracking:
-            # The move calculations use the in-memory tree fields of both
-            # nodes. If another move has happened since the instances were
-            # loaded these are stale and the raw SQL would corrupt the tree
-            # (#257, #568). Skip inside delay_mptt_updates(), the tracking
-            # layer manages tree state there independently.
-            self._refresh_tree_fields(node, include_parent=True)
-            if target is not None:
-                self._refresh_tree_fields(target)
+        # The move calculations use the in-memory tree fields of both nodes.
+        # If another move has happened since the instances were loaded these
+        # are stale and the raw SQL would corrupt the tree (#257, #568).
+        self._refresh_tree_fields(node, include_parent=True)
         # _move_node() sets the parent to the target; restoring the node's
         # state on errors prevents a later save() from repeating the move.
         # node_moved is sent inside the transaction, like from save(): a
         # raising receiver rolls the move back.
         with self._atomic_tree_write(node):
-            self._move_node(node, target, position=position)
+            with self._stored_position(target, position):
+                self._move_node(node, target, position=position)
             node.save()
             if target is not None and not self.tree_model._mptt_is_tracking:
                 # The move shifts the target too (its rght as the new
@@ -1102,19 +1150,24 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
 
         return stack
 
-    def _post_insert_update_cached_parent_right(self, instance, right_shift, seen=None):
-        setattr(
-            instance, self.right_attr, getattr(instance, self.right_attr) + right_shift
-        )
-        parent = cached_field_value(instance, self.parent_attr)
-        if parent:
-            if not seen:
-                seen = set()
-            seen.add(instance)
-            if parent in seen:
-                # detect infinite recursion and throw an error
-                raise InvalidMove
-            self._post_insert_update_cached_parent_right(parent, right_shift, seen=seen)
+    def _post_insert_update_cached_parent_right(self, instance, right_shift, node):
+        """
+        Updates the right values of the ancestors of ``node`` in memory, as far
+        as they are loaded, starting with ``instance``. Never raises: these instances may be outdated, deleted or
+        have an unsaved parent, even in a cycle, which doesn't make the write
+        invalid. Whether a move is valid is decided by the stored tree.
+        """
+        # By identity: deleted instances can't be hashed, and several
+        # instances of the same node have to be updated each. Not node itself,
+        # an outdated ancestor may still have it as a parent: its position is
+        # already right.
+        seen = {id(node)}
+        while instance is not None and id(instance) not in seen:
+            seen.add(id(instance))
+            right = getattr(instance, self.right_attr)
+            if right is not None:
+                setattr(instance, self.right_attr, right + right_shift)
+            instance = cached_field_value(instance, self.parent_attr)
 
     def _calculate_inter_tree_move_values(self, node, target, position):
         """
