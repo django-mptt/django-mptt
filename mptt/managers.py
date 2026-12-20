@@ -693,6 +693,9 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
     def _move_node(
         self, node, target, position="last-child", save=True, refresh_target=True
     ):
+        # The node is moved now, the next save() has to write its parent even
+        # though it sees no change any more (#878).
+        node._mptt_parent_moved = True
         if self.tree_model._mptt_is_tracking:
             # delegate to insert_node and clean up the gaps later. The tree
             # the node is leaving needs a rebuild too, otherwise the gap

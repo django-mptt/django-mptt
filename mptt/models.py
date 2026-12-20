@@ -975,6 +975,13 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         tree option set, the node will be inserted or moved to the
         appropriate position to maintain ordering by the specified field.
         """
+        update_fields = kwargs.get("update_fields", args[3] if len(args) > 3 else None)
+        if update_fields is not None and not update_fields:
+            # Like Django's save(): an empty update_fields skips the save,
+            # without queries or signals. Checked first, so that no tree
+            # SQL runs for a save that won't write parent_id.
+            return
+
         self._mptt_use_write_db(kwargs.get("using"))
 
         do_updates = self.__class__._mptt_updates_enabled
@@ -1012,8 +1019,20 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         existing = force_update or (
             not force_insert and self._is_saved(using=self._state.db)
         )
+        # Moving writes the tree fields, the parent has to be saved too, or
+        # parent_id and the position disagree (#878). A save without the
+        # parent and the order_insertion_by fields doesn't move.
+        position_saved = update_fields is None or any(
+            name in update_fields
+            for field_name in self._mptt_cached_fields
+            for name in (field_name, self._meta.get_field(field_name).attname)
+        )
         if existing:
-            change = self._mptt_position_change(parent_id, deferred_fields)
+            change = (
+                self._mptt_position_change(parent_id, deferred_fields)
+                if position_saved
+                else None
+            )
             # Moves run tree SQL. Inside delay_mptt_updates() a change of
             # only order_insertion_by fields is just tracked.
             tree_sql = change == "parent" or (change == "order" and do_updates)
@@ -1038,7 +1057,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                 transaction.atomic(using=_tm._get_connection().alias),
             ):
                 moved = self._mptt_save(args, kwargs, _tm, existing, change)
-                self._mptt_saved_and_moved(moved)
+                self._mptt_saved_and_moved(moved, position_saved)
         else:
             was_adding = self._state.adding
             try:
@@ -1047,18 +1066,22 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                 if was_adding and not self._state.adding:
                     # A post_save handler raised after the INSERT, which
                     # stays. A retried save has to see a saved node.
-                    self._mptt_set_saved()
+                    self._mptt_set_saved(position_saved)
                 raise
-            self._mptt_saved_and_moved(moved)
+            self._mptt_saved_and_moved(moved, position_saved)
 
     save.alters_data = True
 
-    def _mptt_set_saved(self):
+    def _mptt_set_saved(self, position_saved=True):
         self.__dict__.pop("_mptt_insert_prepared", None)
+        self.__dict__.pop("_mptt_parent_moved", None)
         self._mptt_saved = True
-        self._mptt_meta.update_mptt_cached_fields(self)
+        if position_saved:
+            self._mptt_meta.update_mptt_cached_fields(self)
+        # else: the position fields weren't saved, keep their original values
+        # so that a later save still moves the node.
 
-    def _mptt_saved_and_moved(self, moved):
+    def _mptt_saved_and_moved(self, moved, position_saved=True):
         """
         Marks the node as saved and sends ``node_moved`` if it has been moved.
 
@@ -1070,7 +1093,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         roll back. The cached fields are updated first, so a receiver calling
         ``instance.save()`` doesn't move the node again.
         """
-        self._mptt_set_saved()
+        self._mptt_set_saved(position_saved)
         if moved:
             node_moved.send(
                 sender=self.__class__,
@@ -1207,18 +1230,34 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             else:
                 opts.set_raw_field_value(self, opts.parent_attr, parent_id)
                 if not track_updates:
-                    # When not using delayed/disabled updates,
-                    # populate update_fields with user defined model fields.
-                    # This helps preserve tree integrity when saving model on top
-                    # of a modified tree.
+                    # Write only the user's fields, never the tree fields, and
+                    # not the parent either: without a move, an outdated
+                    # instance would put back its old parent while the tree
+                    # fields keep the position from the database (#878).
+                    update_fields = kwargs.get(
+                        "update_fields", args[3] if len(args) > 3 else None
+                    )
+                    parent_names = (
+                        set()
+                        if self.__dict__.pop("_mptt_parent_moved", False)
+                        else {
+                            opts.parent_attr,
+                            self._meta.get_field(opts.parent_attr).attname,
+                        }
+                    )
+                    fields = [
+                        name
+                        for name in (
+                            self._get_user_field_names()
+                            if update_fields is None
+                            else update_fields
+                        )
+                        if name not in parent_names
+                    ]
                     if len(args) > 3:
-                        if not args[3]:
-                            args = list(args)
-                            args[3] = self._get_user_field_names()
-                            args = tuple(args)
+                        args = (*args[:3], fields, *args[4:])
                     else:
-                        if not kwargs.get("update_fields"):
-                            kwargs["update_fields"] = self._get_user_field_names()
+                        kwargs["update_fields"] = fields
 
         else:
             # new node, do an insert

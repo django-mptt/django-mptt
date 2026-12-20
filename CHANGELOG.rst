@@ -73,6 +73,16 @@ Next version
   instance was loaded from. ``delete(using=...)`` now respects ``using``.
   Like after Django's ``save()``, the instance stays bound to the write
   database (#875).
+- ``MPTTModel.save()`` wrote ``parent_id`` without moving the node, or
+  moved the node without writing ``parent_id``, leaving the two
+  inconsistent: an outdated instance (e.g. loaded before another request
+  moved the node) put back its old parent on any save, and
+  ``save(update_fields=[...])`` without the parent moved the node anyway.
+  ``save()`` now writes the parent only together with a move, doesn't move
+  a node whose parent and ``order_insertion_by`` fields aren't part of
+  ``update_fields`` (a later save still moves it), and skips the save for an
+  empty ``update_fields`` like Django's ``Model.save()``, which also no
+  longer sends ``pre_save``/``post_save`` (#878).
 
 0.25 (2026-12-20)
 =================
