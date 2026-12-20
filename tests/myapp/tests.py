@@ -4409,7 +4409,8 @@ class FilteredDefaultManagerTests(TreeTestCase):
 class UnorderedManagerSiblingTests(TreeTestCase):
     """
     ``Person.objects`` returns a queryset without tree ordering. Sibling
-    lookups and root moves must not depend on the manager's ordering.
+    lookups and root moves must not depend on the manager's ordering, and
+    the "tree order" methods add it when the queryset isn't ordered.
     Nodes are inserted from the right, so pk order is the reverse of tree
     order.
     """
@@ -4461,6 +4462,70 @@ class UnorderedManagerSiblingTests(TreeTestCase):
 
         self.assertEqual(self.root_names(), ["T1", "T3", "T2", "T4"])
         self.assertEqual(t3.tree_id, 2)
+
+    def names(self, queryset):
+        return [node.name for node in queryset]
+
+    def test_tree_order_methods(self):
+        # get_children()[0] and get_next_sibling() have to agree.
+        root = Person.objects.create(name="root")
+        self.create_reversed(["a", "b", "c"], parent=root)
+        self.create_reversed(["a1", "a2"], parent=self.get("a"))
+        root = self.get("root")
+
+        self.assertEqual(self.names(root.get_children()), ["a", "b", "c"])
+        self.assertEqual(
+            self.names(self.get("b").get_siblings(include_self=True)), ["a", "b", "c"]
+        )
+        self.assertEqual(
+            self.names(root.get_descendants()), ["a", "a1", "a2", "b", "c"]
+        )
+        self.assertEqual(self.names(root.get_leafnodes()), ["a1", "a2", "b", "c"])
+        self.assertEqual(
+            self.names(self.get("a").get_family()), ["root", "a", "a1", "a2"]
+        )
+
+    def test_range_queries_are_ordered(self):
+        # get_descendants(), get_leafnodes() and get_family() filter on a
+        # tree_id/lft range, so SQLite reads them through the (tree_id, lft)
+        # index and returns tree order even without ORDER BY; other databases
+        # don't have to. Check the query instead of the results.
+        root = Person.objects.create(name="root")
+        self.create_reversed(["a", "b"], parent=root)
+        root = self.get("root")
+
+        for qs in [
+            root.get_descendants(),
+            root.get_leafnodes(),
+            self.get("a").get_family(),
+        ]:
+            with self.subTest(query=str(qs.query)):
+                self.assertEqual(qs.query.order_by, ("tree_id", "lft"))
+
+    def test_root_order(self):
+        self.create_reversed(["T1", "T2", "T3"])
+
+        self.assertEqual(self.names(Person.objects.root_nodes()), ["T1", "T2", "T3"])
+        self.assertEqual(
+            self.names(self.get("T2").get_siblings(include_self=True)),
+            ["T1", "T2", "T3"],
+        )
+
+    def test_manager_ordering_is_kept(self):
+        # Tree order b, c, a; pk order a, c, b; name order a, b, c.
+        root = Person.objects.create(name="root")
+        self.create_reversed(["b", "c", "a"], parent=root)
+        root = self.get("root")
+
+        def get_queryset(manager):
+            return CustomTreeQueryset(model=manager.model, using=manager._db).order_by(
+                "name"
+            )
+
+        with unittest.mock.patch.object(
+            CustomTreeManager, "get_queryset", get_queryset
+        ):
+            self.assertEqual(self.names(root.get_children()), ["a", "b", "c"])
 
 
 class StaleInstanceMoveTests(TreeTestCase):

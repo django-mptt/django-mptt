@@ -358,6 +358,18 @@ tree structure, with root nodes appearing in tree id order and their
 descendants being ordered in a depth-first fashion.
 
 .. note::
+   If you override ``get_queryset()`` in a ``TreeManager`` subclass, start
+   from ``super().get_queryset()`` to keep this ordering. A queryset built
+   from scratch (e.g. ``MyQuerySet(model=self.model, using=self._db)``) has
+   no ordering, so ``MyModel.objects.all()`` returns nodes in database
+   order, and ``get_cached_trees()`` and ``{% recursetree %}`` need tree
+   order. The tree methods of model instances (``get_children()``,
+   ``get_siblings()``, ``get_descendants()``, ``get_family()``,
+   ``get_leafnodes()``) and ``root_nodes()`` add the tree ordering if the
+   queryset isn't ordered; an ordering chosen by the manager or by
+   ``Meta.ordering`` is kept.
+
+.. note::
    If you subclass ``TreeManager`` and filter its ``get_queryset()`` (for
    example to hide unpublished nodes), the tree methods of model instances
    such as ``get_children()`` or ``get_descendants()`` apply that filter, so

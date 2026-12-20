@@ -624,7 +624,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         manager = self._tree_manager._base_manager or self._tree_manager
         if self._state.db:
             manager = manager.db_manager(self._state.db)
-        return manager.filter(ancestors | descendants)
+        return manager._tree_ordered(manager.filter(ancestors | descendants))
 
     @raise_if_unsaved
     def get_children(self):
@@ -640,15 +640,16 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         If called from a template where the tree has been walked by the
         ``cache_tree_children`` filter, no database query is required.
         """
+        tm = self._db_tree_manager
         if hasattr(self, "_cached_children"):
-            qs = self._db_tree_manager._mptt_filter(parent=self)
+            qs = tm._tree_ordered(tm._mptt_filter(parent=self))
             qs._result_cache = list(self._cached_children)
             return qs
         else:
             if self.is_leaf_node():
-                return self._db_tree_manager.none()
+                return tm.none()
 
-            return self._db_tree_manager._mptt_filter(parent=self)
+            return tm._tree_ordered(tm._mptt_filter(parent=self))
 
     @raise_if_unsaved
     def get_descendants(self, include_self=False):
@@ -673,8 +674,11 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             left += 1
             right -= 1
 
-        return self._db_tree_manager._mptt_filter(
-            tree_id=self._mpttfield("tree_id"), left__gte=left, left__lte=right
+        tm = self._db_tree_manager
+        return tm._tree_ordered(
+            tm._mptt_filter(
+                tree_id=self._mpttfield("tree_id"), left__gte=left, left__lte=right
+            )
         )
 
     def get_descendant_count(self):
@@ -698,8 +702,11 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         """
         descendants = self.get_descendants(include_self=include_self)
 
-        return self._db_tree_manager._mptt_filter(
-            descendants, left=(models.F(self._mptt_meta.right_attr) - 1)
+        tm = self._db_tree_manager
+        return tm._tree_ordered(
+            tm._mptt_filter(
+                descendants, left=(models.F(self._mptt_meta.right_attr) - 1)
+            )
         )
 
     @raise_if_unsaved
@@ -777,7 +784,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             queryset = self._db_tree_manager._mptt_filter(parent__pk=parent_id)
         if not include_self:
             queryset = queryset.exclude(pk=self.pk)
-        return queryset
+        return self._db_tree_manager._tree_ordered(queryset)
 
     def get_level(self):
         """

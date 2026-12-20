@@ -5,6 +5,15 @@ Change log
 Next version
 ============
 
+- ``MPTTModel.get_children()``, ``get_siblings()``, ``get_descendants()``,
+  ``get_family()``, ``get_leafnodes()`` and ``TreeManager.root_nodes()``
+  returned nodes in database order instead of tree order when the tree
+  manager's ``get_queryset()`` didn't keep the tree ordering (e.g. an
+  override not calling ``super()``), so ``get_children()`` disagreed with
+  ``get_next_sibling()``. They now order by tree if the queryset isn't
+  ordered at all; an ordering set by the manager or ``Meta.ordering`` is
+  kept.
+
 0.25 (2026-12-20)
 =================
 

@@ -768,7 +768,21 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         """
         Creates a ``QuerySet`` containing root nodes.
         """
-        return self._mptt_filter(parent=None)
+        return self._tree_ordered(self._mptt_filter(parent=None))
+
+    def _tree_ordered(self, queryset):
+        """
+        Returns ``queryset`` in tree order, unless it is ordered already.
+
+        ``get_queryset()`` orders by tree, but an override that doesn't call
+        ``super()`` loses that, and the "tree order" methods would return
+        database order (often pk order). An ordering the manager or
+        ``Meta.ordering`` chose on purpose is kept, so this doesn't change
+        behaviour for projects that sort their trees differently.
+        """
+        if queryset.ordered:
+            return queryset
+        return queryset.order_by(self.tree_id_attr, self.left_attr)
 
     def _find_out_rebuild_fields(self):
         """

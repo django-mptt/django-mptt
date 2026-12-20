@@ -193,6 +193,15 @@ models, deliberately: projects rely on it to hide nodes.
 - **Several documentation gaps** — `recursetree` limitations (pagination,
   `block.super`), `node_moved` signal state, `bulk_create` usage, migration
   rebuild pattern, `TreeForeignKey` must point to `'self'`.
+- **"Tree order" methods with an unordered manager** — `get_children()`,
+  `get_siblings()`, `get_descendants()`, `get_family()`, `get_leafnodes()`
+  and `root_nodes()` relied on `TreeManager.get_queryset()` ordering, lost
+  by overrides without `super()` (`Person`'s `CustomTreeManager`, kept that
+  way on purpose to test this). They now go through
+  `TreeManager._tree_ordered()`, which orders by `tree_id, lft` only if
+  `queryset.ordered` is false: a manager or `Meta.ordering` that sorts
+  deliberately (e.g. by name) wins. Always forcing tree order would break
+  those projects.
 
 ## Stale instances, #257 / #568 / #483 (fixed after 0.19)
 
