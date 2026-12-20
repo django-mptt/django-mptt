@@ -1,15 +1,5 @@
 /* global django */
 
-// IE<9 lacks Array.prototype.indexOf
-if (!Array.prototype.indexOf) {
-  Array.prototype.indexOf = function (needle) {
-    for (var i = 0, l = this.length; i < l; ++i) {
-      if (this[i] === needle) return i
-    }
-    return -1
-  }
-}
-
 // https://github.com/jquery/jquery-ui/blob/master/ui/disable-selection.js
 django.jQuery.fn.extend({
   disableSelection: (function () {
@@ -213,7 +203,6 @@ django.jQuery(function ($) {
                     .text(DraggableMPTTAdmin.messages[targetLoc] || "")
 
                   // Store the found row and options
-                  moveTo.hovering = element
                   moveTo.relativeTo = targetRow
                   moveTo.side = targetLoc
 
@@ -403,14 +392,7 @@ django.jQuery(function ($) {
     $a.prependTo(".object-tools").wrap("<li>")
   }
 
-  // Some old browsers do not support JSON.parse (the only thing we require)
-  var jsonParse =
-    JSON.parse ||
-    function jsonParse(sJSON) {
-      return eval("(" + sJSON + ")")
-    }
-
-  DraggableMPTTAdmin = jsonParse(
+  DraggableMPTTAdmin = JSON.parse(
     document
       .getElementById("draggable-admin-context")
       .getAttribute("data-context"),

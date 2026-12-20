@@ -266,8 +266,6 @@ class MPTTModelBase(ModelBase):
          - adds the MPTT fields to the class
          - adds a TreeManager to the model
         """
-        if class_name == "NewBase" and class_dict == {}:
-            return super().__new__(meta, class_name, bases, class_dict)
         is_MPTTModel = False
         try:
             MPTTModel
@@ -286,8 +284,6 @@ class MPTTModelBase(ModelBase):
         for base in bases:
             if hasattr(base, "_mptt_meta"):
                 for name, value in base._mptt_meta:
-                    if name == "tree_manager_attr":
-                        continue
                     if name not in initial_options:
                         setattr(MPTTMeta, name, value)
 
@@ -890,18 +886,14 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
 
     def _get_user_field_names(self):
         """Returns the list of user defined (i.e. non-mptt internal) field names."""
-        from django.db.models.fields import AutoField
-
-        field_names = []
+        # AutoFields are excluded by the primary_key check: Django requires
+        # primary_key=True on them (system check fields.E100).
         internal_fields = self._mptt_meta.tree_fields
-        for field in self._meta.concrete_fields:
-            if (
-                (field.name not in internal_fields)
-                and (not isinstance(field, AutoField))
-                and (not field.primary_key)
-            ):
-                field_names.append(field.name)
-        return field_names
+        return [
+            field.name
+            for field in self._meta.concrete_fields
+            if field.name not in internal_fields and not field.primary_key
+        ]
 
     def save(self, *args, **kwargs):
         """
