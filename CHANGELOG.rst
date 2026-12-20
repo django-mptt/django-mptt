@@ -159,6 +159,20 @@ Next version
   left out children not matching the filter. ``rebuild(tree_id=...)`` now
   raises ``RuntimeError`` if several root nodes have that ``tree_id``, like
   ``partial_rebuild()``; it gave them the ids of the following trees.
+- ``MPTTModel.refresh_from_db()`` didn't update the parent and
+  ``order_insertion_by`` values ``save()`` compares against to detect a move.
+  After a refresh of a node moved elsewhere in the meantime, ``save()`` moved
+  it again (re-sorting its siblings), and moving it back to its old parent
+  corrupted the tree. Loading a deferred parent or ``order_insertion_by``
+  field made ``save()`` move the node and send ``node_moved`` although
+  nothing had changed. Reloaded fields now become the new baseline (#877).
+  This also means that ``save()`` after ``refresh_from_db()`` no longer moves
+  a node whose parent or order fields were changed with
+  ``QuerySet.update()``, as it never did for freshly loaded instances. Use
+  ``rebuild()`` after such updates.
+- ``MPTTModel.save()`` ignored a new parent if the instance had been loaded
+  without its parent (``only()``, ``defer()``) and the model has no
+  ``order_insertion_by``.
 - ``mptt.models.classproperty`` and ``mptt.models.classpropertytype`` are
   removed. They were unused, and unusable: using ``classproperty`` as a
   decorator raised ``TypeError: 'classpropertytype' object is not callable``.

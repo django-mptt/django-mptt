@@ -188,18 +188,23 @@ Outdated instances
 
 ``save()`` detects a move by comparing the parent and the
 ``order_insertion_by`` fields with the values they had when the instance was
-loaded or last saved, and it writes the parent only when it moves the node.
-An outdated instance therefore can't corrupt the tree, but ``save()`` can't
-always tell what you meant either:
+loaded, refreshed or last saved, and it writes the parent only when it moves
+the node. An outdated instance therefore can't corrupt the tree, but ``save()``
+can't always tell what you meant either: if the node was moved elsewhere in the
+meantime, setting the parent the instance was loaded with is no change, and the
+node isn't moved back.
 
-* ``refresh_from_db()`` doesn't update these values. If the node was moved
-  elsewhere in the meantime, ``save()`` may move it again, or not carry out
-  a move back to its previous parent.
-* Loading a deferred parent or ``order_insertion_by`` field (``only()``,
-  ``defer()``) and saving can move the node among its siblings.
+Load a fresh instance or call ``refresh_from_db()`` before changing the parent
+of a node which may have been moved since it was loaded.
 
-Load a fresh instance, e.g. with ``Model.objects.get(pk=...)``, before
-changing the parent of a node which may have been moved since it was loaded.
+``QuerySet.update()`` and ``bulk_update()`` don't call ``save()``. If they
+change the parent or an ``order_insertion_by`` field, the nodes aren't moved;
+call ``rebuild()`` afterwards.
+
+If you load nodes with ``only()``, include the parent, the tree fields
+(``lft``, ``rght``, ``tree_id``, ``level``) and the ``order_insertion_by``
+fields. Otherwise they are loaded with extra queries for every node once a
+method like ``get_children()`` or ``save()`` needs them.
 
 
 
