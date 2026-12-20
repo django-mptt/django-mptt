@@ -1001,15 +1001,16 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                 same_order = True
 
             if not same_order:
-                if not track_updates:
-                    # Refresh MPTT tree fields from the database before moving.
-                    # Another save may have already reshuffled tree_ids since
-                    # this instance was loaded; using stale in-memory values
-                    # in _make_sibling_of_root_node corrupts the tree (#687).
-                    # Skip inside delay_mptt_updates(): the tracking layer
-                    # manages tree state there independently.
-                    self._mptt_refresh_fields(opts.tree_fields)
                 parent = getattr(self, opts.parent_attr)
+                if not track_updates:
+                    # Refresh MPTT tree fields of this node and of the new
+                    # parent from the database before moving. Another save may
+                    # have reshuffled tree_ids (#687) or shifted parent.rght
+                    # (#872) since the instances were loaded; using stale
+                    # in-memory values corrupts the tree. Skip inside
+                    # delay_mptt_updates(): the tracking layer manages tree
+                    # state there independently.
+                    self._mptt_refresh_fields(opts.tree_fields, parent)
                 opts.set_raw_field_value(self, opts.parent_attr, old_parent_id)
                 try:
                     right_sibling = opts.get_ordered_insertion_target(self, parent)
@@ -1188,24 +1189,36 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
 
     delete.alters_data = True
 
-    def _mptt_refresh_fields(self, fields):
+    def _mptt_refresh_fields(self, fields, *others):
         """
-        Load the given fields from the database. Unlike ``refresh_from_db()``
-        this doesn't instantiate the model: a custom ``__init__`` or a
-        ``post_init`` handler reading another (deferred) field there would
-        make ``refresh_from_db()`` copy that field's database value over
-        unsaved changes, too.
+        Load the given fields of this node, and of the saved nodes in
+        ``others``, from the database in one query. Unlike
+        ``refresh_from_db()`` this doesn't instantiate the model: a custom
+        ``__init__`` or a ``post_init`` handler reading another (deferred)
+        field there would make ``refresh_from_db()`` copy that field's
+        database value over unsaved changes, too. Queries the tree model, so
+        that MTI nodes of another subclass are found too.
         """
         attnames = [self._meta.get_field(field).attname for field in fields]
-        values = (
-            type(self)
-            ._base_manager.using(self._state.db)
-            .filter(pk=self.pk)
-            .values(*attnames)
-            .get()
+        nodes = {self.pk: self}
+        for other in others:
+            if other is not None and other.pk is not None:
+                nodes.setdefault(other.pk, other)
+        rows = (
+            self._tree_manager.tree_model._base_manager.using(self._state.db)
+            .filter(pk__in=nodes)
+            .values("pk", *attnames)
         )
-        for attname, value in values.items():
-            setattr(self, attname, value)
+        found = False
+        for row in rows:
+            node = nodes[row.pop("pk")]
+            found = found or node is self
+            for attname, value in row.items():
+                setattr(node, attname, value)
+        if not found:
+            raise type(self).DoesNotExist(
+                f"{type(self)._meta.object_name} matching query does not exist."
+            )
 
     def _mptt_refresh(self):
         if not self.pk:

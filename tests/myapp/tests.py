@@ -4791,3 +4791,35 @@ class CheckTreeTests(TreeTestCase):
             MultiTableInheritanceA2.objects.check_tree(),
             [f"tree 1: node {child.pk}: level 0, expected 1"],
         )
+
+
+class StaleParentMoveTests(TreeTestCase):
+    """
+    ``save()`` reloads the tree fields of the new parent before moving a node
+    under it. A parent instance loaded before other writes changed its
+    subtree would put the node at an outdated position (#872).
+    """
+
+    def test_reparent_onto_stale_parent(self):
+        a = Genre.objects.create(name="a")
+        a1 = Genre.objects.create(name="a1", parent=a)
+        a2 = Genre.objects.create(name="a2", parent=a)
+        b = Genre.objects.create(name="b")
+        b1 = Genre.objects.create(name="b1", parent=b)
+        stale_a = Genre.objects.get(pk=a.pk)
+        a2x = Genre.objects.create(name="a2x", parent=a2)
+
+        b = Genre.objects.get(pk=b.pk)
+        b.parent = stale_a
+        b.save()
+
+        self.assertTreeEqual(
+            Genre.objects.all(),
+            f"""
+            {a.pk} - 1 0 1 12
+            {a1.pk} {a.pk} 1 1 2 3
+            {a2.pk} {a.pk} 1 1 4 7
+            {a2x.pk} {a2.pk} 1 2 5 6
+            {b.pk} {a.pk} 1 1 8 11
+            {b1.pk} {b.pk} 1 2 9 10""",
+        )

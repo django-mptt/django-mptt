@@ -20,6 +20,9 @@ Next version
   record below or next to the target but left its parent empty unless the
   data contained it, so the tree was broken after ``bulk_create()``. The top
   record's parent is now set from ``target`` and ``position``.
+- ``MPTTModel.save()`` now also refreshes the new parent's tree fields from
+  the database before moving, so reparenting onto a stale parent instance
+  no longer corrupts the tree (#872).
 
 0.25 (2026-12-20)
 =================

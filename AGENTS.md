@@ -222,6 +222,11 @@ models, deliberately: projects rely on it to hide nodes.
   children's), so `bulk_create()` produced a parent/position mismatch. Found
   by the `check_tree()` test teardown. The top record's parent is now set
   from `target`/`position` unless the data gives one.
+- **Stale parent when moving in `save()` (#872)** — `save()` reloaded the
+  node's tree fields before a move (#687), but not the new parent's; a
+  parent instance loaded before other writes put the node at an outdated
+  position. Both are reloaded in one query
+  (`_mptt_refresh_fields(fields, *others)`).
 
 ## Stale instances, #257 / #568 / #483 (fixed after 0.19)
 
