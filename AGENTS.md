@@ -166,6 +166,15 @@ models, deliberately: projects rely on it to hide nodes.
   Closing the gap _after_ the delete is wrong: `post_delete` handlers that
   write to the same tree (e.g. deleting an empty parent) would run before
   the gap is closed, leaving the outer close with a stale `target_right`.
+- **Sibling lookups and root sibling moves** — `get_next_sibling()` had no
+  `order_by()` and relied on the manager's ordering, which a `get_queryset()`
+  override without `super()` loses (the test model `Person` does this).
+  `_make_sibling_of_root_node()` found the neighbouring tree through
+  `target.get_next_sibling()`/`get_previous_sibling()`, i.e. through the
+  filtering default manager: hidden roots were skipped, and a wrong
+  neighbour made the move a no-op or misplaced it. Both now use
+  `MPTTModel._get_sibling(after, manager=...)`, explicitly ordered; tree
+  writes pass their unfiltered manager.
 - **Deleting a stale instance whose row is gone** — `delete()` swallowed
   `DoesNotExist` from the refresh and closed a gap with the stale in-memory
   lft/rght (e.g. deleting a descendant after its ancestor), corrupting the

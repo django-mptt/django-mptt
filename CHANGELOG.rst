@@ -5,6 +5,14 @@ Change log
 Next version
 ============
 
+- ``MPTTModel.get_next_sibling()`` returned an arbitrary later sibling when
+  the tree manager's ``get_queryset()`` didn't keep the tree order (e.g. an
+  override not calling ``super()``). It now orders explicitly, like
+  ``get_previous_sibling()``.
+- ``TreeManager.move_node()`` with ``left`` or ``right`` of a root node moved
+  the node to the wrong position or not at all when root nodes were hidden
+  by the default manager's filter, or when the manager didn't keep the tree
+  order. Finding the neighbouring tree now sees all root nodes.
 - ``DraggableMPTTAdmin`` also requires the new parent of a node moved
   "left" or "right" of another node to be in the admin's ``get_queryset()``.
   Before, admins restricting ``get_queryset()`` to a subtree let users move
