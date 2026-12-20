@@ -4,6 +4,7 @@ import warnings
 from django.conf import settings
 from django.contrib.admin.templatetags.admin_list import (
     ResultList,
+    _coerce_field_name,
     result_headers,
     result_hidden_fields,
 )
@@ -17,13 +18,6 @@ from django.core.exceptions import FieldDoesNotExist, ObjectDoesNotExist
 from django.db import models
 from django.template import Library
 from django.urls import NoReverseMatch
-
-
-try:
-    from django.utils.deprecation import RemovedInDjango20Warning
-except ImportError:
-    RemovedInDjango20Warning = RuntimeWarning
-from django.contrib.admin.templatetags.admin_list import _coerce_field_name
 from django.utils.encoding import force_str
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
@@ -102,7 +96,7 @@ def mptt_items_for_result(cl, result, form):
                         f"Deprecated allow_tags attribute used on field {field_name}. "
                         "Use django.utils.safestring.format_html(), "
                         "format_html_join(), or mark_safe() instead.",
-                        RemovedInDjango20Warning,
+                        RuntimeWarning,
                     )
                     result_repr = mark_safe(result_repr)
                 if isinstance(value, (datetime.date, datetime.time)):
