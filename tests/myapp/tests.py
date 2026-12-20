@@ -16,7 +16,7 @@ from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.exceptions import PermissionDenied
 from django.db.models import Index, ProtectedError, Q, RestrictedError
 from django.db.models.query_utils import DeferredAttribute
-from django.db.models.signals import post_delete, post_init
+from django.db.models.signals import post_delete, post_init, pre_save
 from django.template import Context, Template, TemplateSyntaxError
 from django.test import RequestFactory, TestCase, override_settings
 from model_bakery import baker
@@ -4823,3 +4823,63 @@ class StaleParentMoveTests(TreeTestCase):
             {b.pk} {a.pk} 1 1 8 11
             {b1.pk} {b.pk} 1 2 9 10""",
         )
+
+
+class NodeMovedFromSaveTests(TreeTestCase):
+    """
+    ``save()`` sends ``node_moved`` after the node has been saved, and not
+    at all if saving fails (#873).
+    """
+
+    def setUp(self):
+        self.a = Genre.objects.create(name="a")
+        self.a2 = Genre.objects.create(name="a2", parent=self.a)
+        self.b = Genre.objects.create(name="b")
+        self.b1 = Genre.objects.create(name="b1", parent=self.b)
+
+    def test_receiver_sees_saved_node(self):
+        seen = []
+
+        def receiver(instance, target, **kwargs):
+            node = Genre.objects.get(pk=instance.pk)
+            seen.append(
+                (
+                    node.parent_id,
+                    node.name,
+                    node.tree_id,
+                    [child.name for child in target.get_children()],
+                )
+            )
+
+        node_moved.connect(receiver, sender=Genre)
+        try:
+            a2 = Genre.objects.get(pk=self.a2.pk)
+            a2.parent = Genre.objects.get(pk=self.b1.pk)
+            a2.name = "renamed"
+            a2.save()
+        finally:
+            node_moved.disconnect(receiver, sender=Genre)
+
+        self.assertEqual(seen, [(self.b1.pk, "renamed", 2, ["renamed"])])
+
+    def test_not_sent_if_save_fails(self):
+        calls = []
+
+        def receiver(**kwargs):
+            calls.append(kwargs)
+
+        def fail(**kwargs):
+            raise ValueError
+
+        node_moved.connect(receiver, sender=Genre)
+        pre_save.connect(fail, sender=Genre)
+        try:
+            a2 = Genre.objects.get(pk=self.a2.pk)
+            a2.parent = self.b
+            with self.assertRaises(ValueError):
+                a2.save()
+        finally:
+            node_moved.disconnect(receiver, sender=Genre)
+            pre_save.disconnect(fail, sender=Genre)
+
+        self.assertEqual(calls, [])

@@ -227,6 +227,10 @@ models, deliberately: projects rely on it to hide nodes.
   parent instance loaded before other writes put the node at an outdated
   position. Both are reloaded in one query
   (`_mptt_refresh_fields(fields, *others)`).
+- **`node_moved` from `save()` too early (#873)** — It was sent before the
+  row was saved, and also for failed saves. Now sent after the save, like
+  `move_node()`. Receiver changes to `instance` are no longer saved; marked
+  backwards incompatible in the CHANGELOG.
 
 ## Stale instances, #257 / #568 / #483 (fixed after 0.19)
 

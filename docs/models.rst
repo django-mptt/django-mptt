@@ -273,7 +273,10 @@ the signal ``node_moved`` will be sent.
    has already been saved to the database and all MPTT fields (``lft``,
    ``rght``, ``level``, ``tree_id``) reflect the new position. You can
    safely read tree-related attributes from the ``instance`` argument in
-   your signal handler.
+   your signal handler. This also applies to ``save()``, which sends
+   ``node_moved`` after saving a node whose parent (or
+   ``order_insertion_by`` field) has changed. Changes a handler makes to
+   ``instance`` are not saved unless the handler saves them.
 
 .. note::
    The tree fields (and the parent) of the instance and of ``target`` are

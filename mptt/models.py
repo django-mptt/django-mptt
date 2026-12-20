@@ -961,6 +961,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         force_update = kwargs.get("force_update", False)
         force_insert = kwargs.get("force_insert", False)
         collapse_old_tree = None
+        moved = False
         deferred_fields = self.get_deferred_fields()
         if force_update or (
             not force_insert and self._is_saved(using=kwargs.get("using"))
@@ -1070,13 +1071,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                     # Make sure the new parent is always
                     # restored on the way out in case of errors.
                     opts.set_raw_field_value(self, opts.parent_attr, parent_id)
-
-                # If there were no exceptions raised then send a moved signal
-                node_moved.send(
-                    sender=self.__class__,
-                    instance=self,
-                    target=getattr(self, opts.parent_attr),
-                )
+                moved = True
             else:
                 opts.set_raw_field_value(self, opts.parent_attr, parent_id)
                 if not track_updates:
@@ -1143,6 +1138,15 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         self.__dict__.pop("_mptt_insert_prepared", None)
         self._mptt_saved = True
         opts.update_mptt_cached_fields(self)
+
+        if moved:
+            # Sent after the node is saved, so receivers see the new state in
+            # the database, and not for saves that failed (#873).
+            node_moved.send(
+                sender=self.__class__,
+                instance=self,
+                target=getattr(self, opts.parent_attr),
+            )
 
     save.alters_data = True
 

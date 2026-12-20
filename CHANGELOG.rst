@@ -23,6 +23,13 @@ Next version
 - ``MPTTModel.save()`` now also refreshes the new parent's tree fields from
   the database before moving, so reparenting onto a stale parent instance
   no longer corrupts the tree (#872).
+- **Backwards incompatible:** ``node_moved`` was sent by
+  ``MPTTModel.save()`` before the node was saved, so receivers saw the old
+  parent in the database, and also when the save failed. It is now sent
+  after the save, like ``move_node()`` does. Changes a receiver makes to
+  ``instance`` are no longer saved by that ``save()``, the receiver has to
+  save them itself; an exception raised by a receiver is raised by
+  ``save()`` after the node has been saved (#873).
 
 0.25 (2026-12-20)
 =================
