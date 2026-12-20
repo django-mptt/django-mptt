@@ -5,6 +5,9 @@ Change log
 Next version
 ============
 
+0.25 (2026-12-20)
+=================
+
 - ``MPTTModel.get_next_sibling()`` returned an arbitrary later sibling when
   the tree manager's ``get_queryset()`` didn't keep the tree order (e.g. an
   override not calling ``super()``). It now orders explicitly, like
