@@ -7,7 +7,7 @@ import functools
 from collections import defaultdict
 from itertools import groupby
 
-from django.db import connections, models, router
+from django.db import connections, models, router, transaction
 from django.db.models import (
     F,
     IntegerField,
@@ -580,7 +580,8 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         the last root node.
 
         If ``save`` is ``True``, ``node``'s ``save()`` method will be
-        called before it is returned.
+        called before it is returned, in the same transaction as the tree
+        changes.
 
         NOTE: This is a low-level method; it does NOT respect
         ``MPTTMeta.order_insertion_by``.  In most cases you should just
@@ -590,6 +591,34 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         if node.pk and not allow_existing_pk and self.filter(pk=node.pk).exists():
             raise ValueError(_("Cannot insert a node which has already been saved."))
 
+        # With save=False the caller saves later, outside of anything we
+        # could wrap. With save=True a failure rolls back both the space and
+        # the node's in-memory state, so retrying means repeating the call.
+        with self._atomic_tree_write(node) if save else contextlib.nullcontext():
+            self._prepare_insert(node, target, position, refresh_target)
+            if save:
+                node.save()
+        return node
+
+    @contextlib.contextmanager
+    def _atomic_tree_write(self, node):
+        """
+        Runs the tree SQL and the save of ``node`` in one transaction (a
+        savepoint inside an outer one): a failing save must not leave the tree
+        shifted (#871). Restores ``node``'s in-memory state when rolling back.
+        """
+        using = self._get_connection().alias
+        with (
+            node._mptt_restore_on_error(),
+            transaction.atomic(using=using),
+        ):
+            yield
+
+    def _prepare_insert(self, node, target, position, refresh_target):
+        """
+        Sets the tree fields of ``node`` for ``insert_node()`` and makes
+        space for it.
+        """
         if target is None:
             tree_id = self._get_next_tree_id()
             setattr(node, self.left_attr, 1)
@@ -646,9 +675,6 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
 
         # Tells save() to keep the tree fields set up above.
         node._mptt_insert_prepared = True
-        if save:
-            node.save()
-        return node
 
     @unfiltered_manager
     def _move_node(
@@ -749,11 +775,16 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             self._refresh_tree_fields(node, include_parent=True)
             if target is not None:
                 self._refresh_tree_fields(target)
-        self._move_node(node, target, position=position)
-        node.save()
-        node_moved.send(
-            sender=node.__class__, instance=node, target=target, position=position
-        )
+        # _move_node() sets the parent to the target; restoring the node's
+        # state on errors prevents a later save() from repeating the move.
+        # node_moved is sent inside the transaction, like from save(): a
+        # raising receiver rolls the move back.
+        with self._atomic_tree_write(node):
+            self._move_node(node, target, position=position)
+            node.save()
+            node_moved.send(
+                sender=node.__class__, instance=node, target=target, position=position
+            )
 
     def _refresh_tree_fields(self, node, include_parent=False):
         fields = list(self.model._mptt_meta.tree_fields)

@@ -81,7 +81,8 @@ Run them after any change to `mptt/static/mptt/draggable-admin.js`.
 All test classes in `tests/myapp/tests.py` derive from `TreeTestCase`, whose
 `tearDown()` runs `check_tree()` on every tree model and database: each test
 must leave valid trees behind. Classes that break trees on purpose set
-`check_trees = False`.
+`check_trees = False`. The check lives in `TreeCheckMixin`; a
+`TransactionTestCase` class mixes it in (`SaveAtomicityAutocommitTests`).
 
 The suite uses an in-memory SQLite database (`--keepdb` is set). A second
 in-memory SQLite database (`secondary`) is configured for multi-DB tests.
@@ -230,7 +231,31 @@ models, deliberately: projects rely on it to hide nodes.
 - **`node_moved` from `save()` too early (#873)** — It was sent before the
   row was saved, and also for failed saves. Now sent after the save, like
   `move_node()`. Receiver changes to `instance` are no longer saved; marked
-  backwards incompatible in the CHANGELOG.
+  backwards incompatible in the CHANGELOG. Sending it before the save would
+  keep them, but receivers would see the old `parent_id` with the new
+  lft/rght, and the outer save would overwrite their own writes to the row.
+  A second save after the signal fires `pre_save`/`post_save` twice and
+  overwrites those writes too. Both `save()` and `move_node()` send it inside
+  the tree write transaction, after the cached fields are updated
+  (`_mptt_saved_and_moved()`): a raising receiver rolls the move back, and a
+  receiver calling `instance.save()` doesn't move again. `save()` sends it
+  from both branches, so a future move without tree SQL can't drop it.
+- **`save()`/`move_node()`/`insert_node()` not atomic (#871, #874)** — Tree
+  SQL ran before Django's `save()` without a transaction; a failing save
+  left the tree shifted. Decisions:
+  - `save()` decides up front (`tree_sql`) whether the save runs tree SQL
+    and only then opens `transaction.atomic()` on the write database
+    (`_get_connection().alias`, not `.db`, which is the read database when
+    the manager isn't bound, e.g. for new instances; `delete()` too, #874).
+    Plain saves get no extra queries. `TreeSqlAtomicityTests` fails if a
+    path runs tree SQL outside; update it with any new write path.
+  - On rollback `_mptt_restore_on_error()` restores the node's whole
+    `__dict__`. Without it a retried save sees the new parent in
+    `_mptt_cached_fields` (or `_mptt_insert_prepared`) and corrupts the
+    tree. Only with a transaction: after a committed `INSERT` (raising
+    `post_save` without one) restoring `pk` would insert a duplicate.
+  - Open: tree SQL follows `_state.db`, Django's row writes follow
+    `router.db_for_write()`; read-replica routers split them (#875).
 
 ## Stale instances, #257 / #568 / #483 (fixed after 0.19)
 
