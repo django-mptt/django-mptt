@@ -84,6 +84,14 @@ must leave valid trees behind. Classes that break trees on purpose set
 `check_trees = False`. The check lives in `TreeCheckMixin`; a
 `TransactionTestCase` class mixes it in (`SaveAtomicityAutocommitTests`).
 
+`tests/myapp/test_fuzz.py` runs random sequences of tree writes with outdated
+instances, `update_fields` and `delay_mptt_updates()`, and reduces failures to
+minimal ones. Run it deep after any change to a write path:
+
+```
+MPTT_FUZZ_SEQUENCES=1000 tox -e py313-djmain -- myapp.test_fuzz
+```
+
 The suite uses an in-memory SQLite database (`--keepdb` is set). A second
 in-memory SQLite database (`secondary`) is configured for multi-DB tests.
 
