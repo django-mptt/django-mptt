@@ -186,10 +186,6 @@ class MPTTOptions:
         """
         fields = []
         filters = []
-        fields__append = fields.append
-        filters__append = filters.append
-        and_ = operator.and_
-        or_ = operator.or_
         for field_name in order_insertion_by:
             if field_name[0] == "-":
                 field_name = field_name[1:]
@@ -211,9 +207,9 @@ class MPTTOptions:
                 q = Q(**{field_name + filter_suffix: value})
                 equal = Q(**{field_name: value})
 
-            filters__append(reduce(and_, [*fields, q]))
-            fields__append(equal)
-        return reduce(or_, filters)
+            filters.append(reduce(operator.and_, [*fields, q]))
+            fields.append(equal)
+        return reduce(operator.or_, filters)
 
     def get_ordered_insertion_target(self, node, parent):
         """
@@ -257,6 +253,14 @@ class MPTTOptions:
         return right_sibling
 
 
+def _defining_mptt_model():
+    """
+    Whether ``MPTTModel`` itself is being created right now: the metaclass
+    runs for it before the module-level name exists.
+    """
+    return "MPTTModel" not in globals()
+
+
 class MPTTModelBase(ModelBase):
     """
     Metaclass for MPTT models
@@ -268,11 +272,7 @@ class MPTTModelBase(ModelBase):
          - adds the MPTT fields to the class
          - adds a TreeManager to the model
         """
-        is_MPTTModel = False
-        try:
-            MPTTModel
-        except NameError:
-            is_MPTTModel = True
+        is_MPTTModel = _defining_mptt_model()
 
         MPTTMeta = class_dict.pop("MPTTMeta", None)
         if not MPTTMeta:
@@ -331,15 +331,9 @@ class MPTTModelBase(ModelBase):
 
         abstract = getattr(cls._meta, "abstract", False)
 
-        try:
-            MPTTModel
-        except NameError:
-            # We're defining the base class right now, so don't do anything
-            # We only want to add this stuff to the subclasses.
-            # (Otherwise if field names are customized, we'll end up adding two
-            # copies)
-            pass
-        else:
+        # Nothing to do for MPTTModel itself, only for subclasses (otherwise
+        # customized field names would be added twice).
+        if not _defining_mptt_model():
             if not issubclass(cls, MPTTModel):
                 bases = list(cls.__bases__)
 
