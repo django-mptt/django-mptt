@@ -272,6 +272,16 @@ models, deliberately: projects rely on it to hide nodes.
   `delay_mptt_updates()`), and a parent Django loads lazily (only
   `parent_id` set) is still read from the replica, harmless since its tree
   fields are reloaded before use.
+- **`parent_id` written without a move (#878)** — The tree is only
+  consistent while `parent_id` and the position agree. `save()` now writes
+  the parent exactly when the node moves: a save without a detected move
+  drops `parent` from the `UPDATE` (an outdated instance would put back its
+  old parent), `update_fields` without `parent` and the order fields doesn't
+  move (cached originals are kept so a later save moves), and an empty
+  `update_fields` returns at once, like Django. `move_node()` moves first and
+  saves afterwards, when `save()` no longer sees a change, so `_move_node()`
+  sets `_mptt_parent_moved` to have the parent written. This is the minimum
+  for integrity with outdated instances; the worst case is a lost update.
 
 ## Stale instances, #257 / #568 / #483 (fixed after 0.19)
 

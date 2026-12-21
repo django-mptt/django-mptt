@@ -106,8 +106,11 @@ the application. Instead, serialize all writes to the tree in your code:
    locking only the affected tree is not sufficient.
 2. Acquire the lock before django-mptt reads the tree. django-mptt reloads
    the tree fields of the involved nodes from the database when inserting,
-   moving and deleting, so under ``READ COMMITTED`` it doesn't matter if your
-   instances were loaded before the lock was acquired.
+   moving and deleting, and ``save()`` only writes the parent of a node it
+   moves, so under ``READ COMMITTED`` it doesn't matter if your instances
+   were loaded before the lock was acquired. Changes made since then by
+   others can still be overwritten by the other fields of your instance, as
+   with any Django model.
 
 A portable lock is ``select_for_update()`` on a dedicated row:
 
@@ -178,6 +181,25 @@ Some notes on other configurations:
 * With PostgreSQL's ``SERIALIZABLE`` isolation level conflicting
   transactions fail with serialization errors instead of corrupting the
   tree; they have to be retried.
+
+
+Outdated instances
+==================
+
+``save()`` detects a move by comparing the parent and the
+``order_insertion_by`` fields with the values they had when the instance was
+loaded or last saved, and it writes the parent only when it moves the node.
+An outdated instance therefore can't corrupt the tree, but ``save()`` can't
+always tell what you meant either:
+
+* ``refresh_from_db()`` doesn't update these values. If the node was moved
+  elsewhere in the meantime, ``save()`` may move it again, or not carry out
+  a move back to its previous parent.
+* Loading a deferred parent or ``order_insertion_by`` field (``only()``,
+  ``defer()``) and saving can move the node among its siblings.
+
+Load a fresh instance, e.g. with ``Model.objects.get(pk=...)``, before
+changing the parent of a node which may have been moved since it was loaded.
 
 
 

@@ -512,6 +512,39 @@ class ConcurrencyTestCase(TreeTestCase):
         # Why would you do it this way? Meh.
         carrot.save(False, False, None, None)
 
+    def test_empty_update_fields_skips_save(self):
+        """
+        ``save(update_fields=[])`` writes nothing and sends no signals, like
+        Django's ``Model.save()``.
+        """
+        carrot = ConcreteModel.objects.get(id=6)
+        name = carrot.name
+        before = get_tree_details(ConcreteModel.objects.all())
+        carrot.name = "changed"
+        # A move must not run its tree SQL either: the save won't write
+        # parent_id.
+        carrot.parent = ConcreteModel.objects.get(id=1)
+        sent = []
+
+        def receiver(**kwargs):
+            sent.append(kwargs)
+
+        pre_save.connect(receiver, sender=ConcreteModel)
+        post_save.connect(receiver, sender=ConcreteModel)
+        try:
+            with self.assertNumQueries(0):
+                carrot.save(update_fields=[])
+                # Django 5.1 deprecated passing positional arguments to save().
+                if django.VERSION < (5, 1):
+                    carrot.save(False, False, None, [])
+        finally:
+            pre_save.disconnect(receiver, sender=ConcreteModel)
+            post_save.disconnect(receiver, sender=ConcreteModel)
+
+        self.assertEqual(sent, [])
+        self.assertEqual(ConcreteModel.objects.get(id=6).name, name)
+        self.assertTreeEqual(ConcreteModel.objects.all(), before)
+
 
 # categories.json defines the following tree structure:
 #
@@ -5654,3 +5687,65 @@ class TreeSqlAtomicityTests(TreeTestCase):
             self.assertTreeWritesAtomic(),
         ):
             OrderedInsertion.objects.create(name="c")
+
+
+class ParentWrittenWithMoveTests(TreeTestCase):
+    """
+    ``save()`` writes the parent exactly when it moves the node (#878):
+    otherwise ``parent_id`` and the position in the tree disagree.
+    """
+
+    def setUp(self):
+        self.a = Genre.objects.create(name="a")
+        self.b = Genre.objects.create(name="b")
+        self.x = Genre.objects.create(name="x", parent=self.a)
+
+    def get(self, node):
+        return Genre.objects.get(pk=node.pk)
+
+    def assertXBelow(self, parent, name="x"):
+        if parent == self.a:
+            tree = f"""
+                {self.a.pk} - 1 0 1 4
+                {self.x.pk} {self.a.pk} 1 1 2 3
+                {self.b.pk} - 2 0 1 2"""
+        else:
+            tree = f"""
+                {self.a.pk} - 1 0 1 2
+                {self.b.pk} - 2 0 1 4
+                {self.x.pk} {self.b.pk} 2 1 2 3"""
+        self.assertTreeEqual(Genre.objects.all(), tree)
+        self.assertEqual(self.get(self.x).name, name)
+
+    def test_outdated_instance_keeps_move_from_elsewhere(self):
+        x = self.get(self.x)
+        self.get(self.x).move_to(self.get(self.b))
+        x.name = "renamed"
+        x.save()
+        self.assertXBelow(self.b, "renamed")
+
+    def test_move_after_refresh_is_lost_not_corrupting(self):
+        x = self.get(self.x)
+        x.refresh_from_db()
+        self.get(self.x).move_to(self.get(self.b))
+        # Last writer wins would put x back below a; the parent equals the
+        # cached one, so save() sees no move and must not write it either.
+        x.parent = self.get(self.a)
+        x.save()
+        self.assertXBelow(self.b)
+
+    def test_update_fields_without_parent_does_not_move(self):
+        x = self.get(self.x)
+        x.parent = self.get(self.b)
+        x.name = "renamed"
+        x.save(update_fields=["name"])
+        self.assertXBelow(self.a, "renamed")
+        # The parent change is still pending and a full save carries it out.
+        x.save()
+        self.assertXBelow(self.b, "renamed")
+
+    def test_update_fields_with_parent_moves(self):
+        x = self.get(self.x)
+        x.parent = self.get(self.b)
+        x.save(update_fields=["parent"])
+        self.assertXBelow(self.b)
