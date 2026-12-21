@@ -13,6 +13,13 @@ Next version
   ``get_next_sibling()``. They now order by tree if the queryset isn't
   ordered at all; an ordering set by the manager or ``Meta.ordering`` is
   kept.
+- ``TreeManager.check_tree()`` checks the stored MPTT fields against the
+  parent links without changing anything and returns one message per broken
+  tree. The docs show how to run it as a Django system check.
+- ``TreeManager.build_tree_nodes()`` with a ``target`` positioned the top
+  record below or next to the target but left its parent empty unless the
+  data contained it, so the tree was broken after ``bulk_create()``. The top
+  record's parent is now set from ``target`` and ``position``.
 
 0.25 (2026-12-20)
 =================

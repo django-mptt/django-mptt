@@ -433,6 +433,71 @@ for safety and better performance.
 If other processes may modify the tree at the same time, acquire the same
 lock as for all other tree writes first, see :ref:`concurrency`.
 
+``check_tree(tree_id=None)``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Checks the stored MPTT fields of all trees (or of the tree ``tree_id``)
+against the parent links, and returns a list of problems, one message per
+broken tree. It changes nothing; an empty list means every node is
+consistent::
+
+    >>> MyModel.objects.check_tree()
+    []
+    >>> MyModel.objects.check_tree()
+    ['tree 3: node 17: rght 12, expected 14']
+
+Only the first problem of a tree is reported, everything after it is off as
+well. ``rebuild()`` repairs broken trees. Nodes a filtering manager hides
+are checked too. Not checked are the sibling order against
+``order_insertion_by`` and gaps between tree ids, neither breaks the tree.
+
+Use it in tests, after bulk operations or writes outside MPTT, or
+periodically, to notice a broken tree before it causes wrong results.
+``check_tree()`` reads every node of the table, which takes a while for large
+tables, and recurses once per tree level: trees deeper than Python's
+recursion limit (about 1000 levels) are reported as too deep to check.
+
+Checking the trees with Django's system checks
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+To have ``manage.py check`` report broken trees, register a check with the
+``database`` tag, for example in ``myapp/checks.py``, imported from your
+``AppConfig.ready()``::
+
+    from django.core import checks
+    from django.db import DatabaseError, router
+
+    from myapp.models import Category
+
+
+    @checks.register(checks.Tags.database)
+    def check_mptt_trees(app_configs, databases=None, **kwargs):
+        warnings = []
+        for alias in databases or []:
+            for model in [Category]:
+                if not router.allow_migrate_model(alias, model):
+                    continue
+                try:
+                    problems = model.objects.db_manager(alias).check_tree()
+                except DatabaseError:  # e.g. the table doesn't exist yet
+                    continue
+                warnings.extend(
+                    checks.Warning(f"Broken tree: {problem}", obj=model, id="myapp.W001")
+                    for problem in problems
+                )
+        return warnings
+
+Django runs checks with the ``database`` tag only when they ask for a
+database: ``manage.py check --database default`` and ``manage.py migrate``
+(before it migrates, so the table may not exist yet). ``runserver`` doesn't
+run them, and WSGI/ASGI servers run no checks at all, so there is no way to
+check the trees whenever the app starts. Run
+``manage.py check --database default --fail-level WARNING`` in your deployment
+script or CI instead; it exits with an error if a tree is broken.
+
+The check returns warnings, not errors: an error would stop ``migrate``, and
+a broken tree shouldn't block migrations (or the ``rebuild()`` in one).
+
 ``add_related_count(queryset, rel_cls, rel_field, count_attr, cumulative=False, extra_filters={})``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

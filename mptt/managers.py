@@ -34,6 +34,15 @@ class SQCount(Subquery):
     output_field = IntegerField()
 
 
+class _TreeError(Exception):
+    pass
+
+
+def _expect(pk, field, value, expected):
+    if value != expected:
+        raise _TreeError(f"node {pk}: {field} {value}, expected {expected}")
+
+
 def delegate_manager(method):
     """
     Delegate method calls to base manager, if exists.
@@ -885,6 +894,71 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             )
 
     @unfiltered_manager
+    def check_tree(self, tree_id=None) -> list[str]:
+        """
+        Checks the stored tree fields against the parent links, without
+        changing anything. Returns one message per broken tree, describing
+        its first problem; an empty list means every node of the table (or
+        of the tree ``tree_id``) is consistent. ``rebuild()`` repairs broken
+        trees.
+
+        Not checked: sibling order against ``order_insertion_by`` and gaps
+        between tree ids, neither breaks the tree.
+        """
+        parent_field = self.model._meta.get_field(self.parent_attr)
+        qs = self.all() if tree_id is None else self._mptt_filter(tree_id=tree_id)
+        # The parent link holds the parent's to_field value, usually its pk.
+        rows = qs.order_by(self.tree_id_attr, self.left_attr).values_list(
+            self.tree_id_attr,
+            "pk",
+            parent_field.target_field.attname,
+            self.parent_attr,
+            self.left_attr,
+            self.right_attr,
+            self.level_attr,
+        )
+        problems = []
+        # Parent links are only compared, never followed: every row is read
+        # exactly once, in left order, so cycles or dangling links can't make
+        # the walk loop or skip rows. After the first problem the rest of
+        # the tree is off as well, so only that one is reported.
+        for tree, tree_rows in groupby(rows.iterator(), key=lambda row: row[0]):
+            # Fetched before the recursion, so a too deep tree only hits the
+            # recursion limit in _check_subtree(), not inside the database
+            # cursor.
+            tree_rows = iter([row[1:] for row in tree_rows])
+            try:
+                _, row = self._check_subtree(tree_rows, next(tree_rows), None, 0, 1)
+                if row:
+                    # Not inside the root's range.
+                    raise _TreeError(f"node {row[0]}: second root")
+            except _TreeError as e:
+                problems.append(f"tree {tree}: {e}")
+            except RecursionError:
+                problems.append(f"tree {tree}: too deep to check")
+        return problems
+
+    def _check_subtree(self, rows, row, parent, level, left):
+        """
+        Checks the subtree starting at ``row``, whose parent link must be
+        ``parent`` and whose left and level values must be ``left`` and
+        ``level``. ``rows`` yields the rows after it in left order. Returns
+        the subtree's right value and the first row after the subtree.
+        """
+        pk, key, row_parent, row_left, row_right, row_level = row
+        _expect(pk, self.parent_attr, row_parent, parent)
+        _expect(pk, self.left_attr, row_left, left)
+        _expect(pk, self.level_attr, row_level, level)
+        right = row_left + 1
+        row = next(rows, None)
+        while row and row[3] < row_right:  # left inside this node: a child
+            right, row = self._check_subtree(rows, row, key, level + 1, right)
+            right += 1
+        # A child reaching beyond this node fails here, too.
+        _expect(pk, self.right_attr, row_right, right)
+        return row_right, row
+
+    @unfiltered_manager
     def build_tree_nodes(self, data, target=None, position="last-child"):
         """
         Load a tree from a nested dictionary for bulk insert, returning an
@@ -915,7 +989,9 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
 
         ``target`` and ``position`` work like in ``insert_node()``; with a
         root node as target and ``left`` or ``right`` the records form a new
-        tree next to the target's.
+        tree next to the target's. The top record's parent is set from
+        ``target`` and ``position`` unless ``data`` gives one; the parents of
+        the other records must be in ``data``.
         """
         opts = self.model._mptt_meta
         if target and target.is_root_node() and position in ("left", "right"):
@@ -965,6 +1041,17 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         treeify(data, cursor=cursor, level=level)
 
         if target:
+            # The positions computed above put the top record below the
+            # target (or next to it); its parent link must say the same, or
+            # the tree is broken after bulk_create().
+            parent_field = self.model._meta.get_field(opts.parent_attr)
+            top = stack[0]
+            if getattr(top, parent_field.attname) is None:
+                if position in ("left", "right"):
+                    parent = getattr(target, parent_field.attname)
+                else:
+                    parent = getattr(target, parent_field.target_field.attname)
+                setattr(top, parent_field.attname, parent)
             self._create_space(2 * len(stack), cursor - 1, tree_id)
 
         return stack

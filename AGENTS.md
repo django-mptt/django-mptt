@@ -78,6 +78,11 @@ tox -e e2e
 
 Run them after any change to `mptt/static/mptt/draggable-admin.js`.
 
+All test classes in `tests/myapp/tests.py` derive from `TreeTestCase`, whose
+`tearDown()` runs `check_tree()` on every tree model and database: each test
+must leave valid trees behind. Classes that break trees on purpose set
+`check_trees = False`.
+
 The suite uses an in-memory SQLite database (`--keepdb` is set). A second
 in-memory SQLite database (`secondary`) is configured for multi-DB tests.
 
@@ -202,6 +207,21 @@ models, deliberately: projects rely on it to hide nodes.
   `queryset.ordered` is false: a manager or `Meta.ordering` that sorts
   deliberately (e.g. by name) wins. Always forcing tree order would break
   those projects.
+- **`TreeManager.check_tree()`** — Read-only self-test, `rebuild()`'s
+  counterpart. One query ordered by `tree_id, lft`; per tree, a recursive
+  walk in stored left order compares each row's parent link, lft, level and
+  rght with what its position demands. Parent links are only compared,
+  never followed, so cycles or dangling links can't make it loop or skip
+  rows. Reports only the first problem per tree (the rest is off anyway).
+  Each tree is fetched into a list before recursing, so hitting the
+  recursion limit (reported as "too deep") never happens inside the DB
+  cursor. Done in Python, not SQL: readable, one query, exact messages.
+- **`build_tree_nodes(target=...)` without the top record's parent** — It
+  computed positions below/next to the target but left the top record's
+  parent link to the caller (the docstring example only shows the
+  children's), so `bulk_create()` produced a parent/position mismatch. Found
+  by the `check_tree()` test teardown. The top record's parent is now set
+  from `target`/`position` unless the data gives one.
 
 ## Stale instances, #257 / #568 / #483 (fixed after 0.19)
 
