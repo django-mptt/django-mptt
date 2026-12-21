@@ -292,6 +292,12 @@ models, deliberately: projects rely on it to hide nodes.
   path (`ValueError`). `_is_saved()` now treats `pk is None` as unsaved; the
   #856 code replaces the outdated tree fields. Covers the old copy idiom
   (`pk = None` without `_state.adding = True`) too.
+- **`_classproperty`** — Read-only, class-level property for the per-thread
+  flags `_mptt_updates_enabled` / `_mptt_is_tracking`. Keep its `__set__`:
+  it makes it a data descriptor, so assigning on an instance raises instead
+  of shadowing the thread state (it used to raise `TypeError` from a wrong
+  signature). The public `classproperty` / `classpropertytype` next to it
+  were never usable and are removed.
 
 ## Stale instances, #257 / #568 / #483 (fixed after 0.19)
 
