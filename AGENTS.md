@@ -266,6 +266,11 @@ remains out of scope.
   fields of node and target, plus the node's parent and its
   `_mptt_cached_fields` entry, before moving (skipped inside
   `delay_mptt_updates()`). Regression tests: `StaleInstanceMoveTests`.
+  After the move it reloads the target again (one query, before
+  `node_moved`): the move shifts the target's rght (new parent) or lft/rght
+  (sibling), and `get_children()` of an apparent leaf doesn't query. Not
+  restored on rollback, like other instances. `save()` doesn't need this, it
+  updates the cached parent's rght in memory.
 - The exact loop from #568 does not reproduce on current code; only its
   stale-instance variants did.
 - #483 point 1 was a `delay_mptt_updates()` bug: moving a node out of a tree

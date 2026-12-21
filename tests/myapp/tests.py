@@ -4649,6 +4649,25 @@ class StaleInstanceMoveTests(TreeTestCase):
         self.assertValidTrees()
         self.assertEqual(self.get("other").parent, self.get("x"))
 
+    def test_target_updated_after_move(self):
+        """
+        The target's tree fields change with the move (its rght as the new
+        parent, its lft/rght as a sibling moved behind). Its in-memory
+        fields have to follow, or reads like ``get_children()`` are wrong.
+        """
+        fields = ("tree_id", "lft", "rght", "level")
+        for position in ("first-child", "last-child", "left", "right"):
+            with self.subTest(position=position):
+                target = self.get("y")
+                self.get("a").move_to(target, position)
+                self.assertEqual(
+                    [getattr(target, field) for field in fields],
+                    [getattr(self.get("y"), field) for field in fields],
+                )
+                self.assertEqual(
+                    list(target.get_children()), list(self.get("y").get_children())
+                )
+
 
 class RefreshKeepsUnsavedChangesTestCase(TreeTestCase):
     """
@@ -4893,13 +4912,7 @@ class NodeMovedFromSaveTests(TreeTestCase):
                     node.parent_id,
                     node.name,
                     node.tree_id,
-                    # Reloaded: move_to() doesn't update the target's
-                    # in-memory rght, and get_children() of an apparent
-                    # leaf doesn't query.
-                    [
-                        child.name
-                        for child in Genre.objects.get(pk=target.pk).get_children()
-                    ],
+                    [child.name for child in target.get_children()],
                 )
             )
 

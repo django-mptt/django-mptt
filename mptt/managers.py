@@ -782,6 +782,13 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         with self._atomic_tree_write(node):
             self._move_node(node, target, position=position)
             node.save()
+            if target is not None and not self.tree_model._mptt_is_tracking:
+                # The move shifts the target too (its rght as the new
+                # parent, lft/rght as a sibling). Reload it so the caller's
+                # instance and receivers see its new place, e.g. for
+                # target.get_children(). Not restored if the transaction is
+                # rolled back; the next tree write reloads it anyway.
+                self._refresh_tree_fields(target)
             node_moved.send(
                 sender=node.__class__, instance=node, target=target, position=position
             )

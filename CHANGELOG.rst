@@ -58,6 +58,10 @@ Next version
   ``Model(pk=pk).delete()``) closed the gap in a transaction on the database
   for reads instead of the one for writes when a database router
   distinguishes them, so a refused delete left the gap closed (#874).
+- ``TreeManager.move_node()`` (and ``move_to()``) left the target instance
+  with its tree fields from before the move, so e.g. ``target.get_children()``
+  right after moving a node below a leaf returned nothing. The target's tree
+  fields are now reloaded after the move, before ``node_moved`` is sent.
 
 0.25 (2026-12-20)
 =================
