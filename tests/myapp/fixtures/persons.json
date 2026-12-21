@@ -3,7 +3,7 @@
     "pk": 1,
     "model": "myapp.person",
     "fields": {
-      "rght": 16,
+      "rght": 2,
       "name": "John Doe",
       "parent": null,
       "level": 0,
