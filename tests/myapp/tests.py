@@ -1,3 +1,4 @@
+import contextlib
 import io
 import os
 import re
@@ -14,11 +15,17 @@ from django.contrib.admin.views.main import ChangeList
 from django.contrib.auth.models import Group, Permission, User
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.exceptions import PermissionDenied
+from django.db import IntegrityError, connection, transaction
 from django.db.models import Index, ProtectedError, Q, RestrictedError
 from django.db.models.query_utils import DeferredAttribute
-from django.db.models.signals import post_delete, post_init
+from django.db.models.signals import post_delete, post_init, post_save, pre_save
 from django.template import Context, Template, TemplateSyntaxError
-from django.test import RequestFactory, TestCase, override_settings
+from django.test import (
+    RequestFactory,
+    TestCase,
+    TransactionTestCase,
+    override_settings,
+)
 from model_bakery import baker
 
 from mptt.admin import MPTTModelAdmin, TreeRelatedFieldListFilter
@@ -111,9 +118,10 @@ def tree_details(text):
     return leading_whitespace_re.sub("", text.rstrip())
 
 
-class TreeTestCase(TestCase):
+class TreeCheckMixin:
     # Every test must leave valid trees behind; tests that break trees on
-    # purpose set this to False.
+    # purpose set this to False. A mixin, so that TransactionTestCase
+    # classes get the check too.
     check_trees = True
 
     def tearDown(self):
@@ -140,6 +148,8 @@ class TreeTestCase(TestCase):
                     f"{model.__name__} on {alias}",
                 )
 
+
+class TreeTestCase(TreeCheckMixin, TestCase):
     def assertTreeEqual(self, tree1, tree2):
         if not isinstance(tree1, str):
             tree1 = get_tree_details(tree1)
@@ -1203,8 +1213,9 @@ class DelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_node_same_tree(self):
-        with self.assertNumQueries(8), ConcreteModel.objects.delay_mptt_updates():
-            with self.assertNumQueries(3):
+        with self.assertNumQueries(10), ConcreteModel.objects.delay_mptt_updates():
+            with self.assertNumQueries(5):
+                # 2 queries for the transaction around the tree writes (#871),
                 # 1 query to find descendants to take along
                 # 1 query to ensure target fields aren't stale
                 # 1 update query
@@ -1235,8 +1246,9 @@ class DelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_node_different_tree(self):
-        with self.assertNumQueries(8), ConcreteModel.objects.delay_mptt_updates():
-            with self.assertNumQueries(3):
+        with self.assertNumQueries(10), ConcreteModel.objects.delay_mptt_updates():
+            with self.assertNumQueries(5):
+                # 2 queries for the transaction around the tree writes (#871),
                 # 1 query to find descendants to take along
                 # 2 queries here:
                 #  1. update the node
@@ -1268,8 +1280,9 @@ class DelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_node_to_root(self):
-        with self.assertNumQueries(9), ConcreteModel.objects.delay_mptt_updates():
-            with self.assertNumQueries(4):
+        with self.assertNumQueries(11), ConcreteModel.objects.delay_mptt_updates():
+            with self.assertNumQueries(6):
+                # 2 queries for the transaction around the tree writes (#871),
                 # 1 query to find descendants to take along
                 # 3 queries here!
                 #   1. find the next tree_id to move to
@@ -1301,8 +1314,9 @@ class DelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_root_to_child(self):
-        with self.assertNumQueries(8), ConcreteModel.objects.delay_mptt_updates():
-            with self.assertNumQueries(3):
+        with self.assertNumQueries(10), ConcreteModel.objects.delay_mptt_updates():
+            with self.assertNumQueries(5):
+                # 2 queries for the transaction around the tree writes (#871),
                 # 1 query to find descendants to take along
                 # 2 queries here:
                 #  1. update the node
@@ -1538,8 +1552,9 @@ class OrderedInsertionDelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_insert_root(self):
-        with self.assertNumQueries(4), OrderedInsertion.objects.delay_mptt_updates():
-            with self.assertNumQueries(3):
+        with self.assertNumQueries(6), OrderedInsertion.objects.delay_mptt_updates():
+            with self.assertNumQueries(5):
+                # 2 queries for the transaction around the tree writes (#871),
                 # 3 queries required here:
                 #   1. get correct tree_id (delay_mptt_updates doesn't handle
                 #       root-level ordering when using ordered insertion)
@@ -1602,8 +1617,9 @@ class OrderedInsertionDelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_node_different_tree(self):
-        with self.assertNumQueries(8), OrderedInsertion.objects.delay_mptt_updates():
-            with self.assertNumQueries(3):
+        with self.assertNumQueries(10), OrderedInsertion.objects.delay_mptt_updates():
+            with self.assertNumQueries(5):
+                # 2 queries for the transaction around the tree writes (#871),
                 # 1 query to find descendants to take along
                 # 2 queries here:
                 #  1. update the node
@@ -1636,8 +1652,9 @@ class OrderedInsertionDelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_node_to_root(self):
-        with self.assertNumQueries(9), OrderedInsertion.objects.delay_mptt_updates():
-            with self.assertNumQueries(4):
+        with self.assertNumQueries(11), OrderedInsertion.objects.delay_mptt_updates():
+            with self.assertNumQueries(6):
+                # 2 queries for the transaction around the tree writes (#871),
                 # 1 query to find descendants to take along
                 # 3 queries here!
                 #   1. find the next tree_id to move to
@@ -1669,8 +1686,9 @@ class OrderedInsertionDelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_root_to_child(self):
-        with self.assertNumQueries(8), OrderedInsertion.objects.delay_mptt_updates():
-            with self.assertNumQueries(3):
+        with self.assertNumQueries(10), OrderedInsertion.objects.delay_mptt_updates():
+            with self.assertNumQueries(5):
+                # 2 queries for the transaction around the tree writes (#871),
                 # 1 query to find descendants to take along
                 # 2 queries here:
                 #  1. update the node
@@ -3129,7 +3147,8 @@ class DeferredAttributeTests(TreeTestCase):
 
         with self.assertNumQueries(1):
             obj.name
-        with self.assertNumQueries(4):
+        with self.assertNumQueries(6):
+            # 2 queries for the transaction around the tree writes (#871),
             # 1 query to refresh MPTT tree fields (stale-instance safety, #687)
             # 1 query to find ordered insertion target
             # 1 query to find rightmost sibling (fallback, no target found)
@@ -3169,7 +3188,8 @@ class DeferredAttributeTests(TreeTestCase):
         with self.assertNumQueries(0):
             obj.name = "b"
 
-        with self.assertNumQueries(4):
+        with self.assertNumQueries(6):
+            # 2 queries for the transaction around the tree writes (#871),
             # 1 query to refresh MPTT tree fields (stale-instance safety, #687)
             # 1 query to find ordered insertion target
             # 1 query to find rightmost sibling (fallback, no target found)
@@ -4275,6 +4295,32 @@ class MultiDatabaseTests(TreeTestCase):
             ],
         )
 
+    def test_failed_moves_rolled_back_on_non_default_db(self):
+        def tree(using):
+            return get_tree_details(Genre.objects.using(using).all())
+
+        for db in ("default", "secondary"):
+            a = Genre(name="a")
+            a.save(using=db)
+            Genre(name="a1", parent=a).save(using=db)
+            Genre(name="b").save(using=db)
+        before = {db: tree(db) for db in ("default", "secondary")}
+
+        def get(name):
+            return Genre.objects.using("secondary").get(name=name)
+
+        with failing_save(Genre):
+            b = get("b")
+            b.parent = get("a1")
+            with self.assertRaises(SaveFailed):
+                b.save(using="secondary")
+            with self.assertRaises(SaveFailed):
+                get("a1").move_to(get("b"))
+            with self.assertRaises(SaveFailed):
+                Genre.objects.move_node(get("a1"), None)
+
+        self.assertEqual({db: tree(db) for db in ("default", "secondary")}, before)
+
     def test_tree_reads_and_root_moves_on_non_default_db(self):
         for db in ("default", "secondary"):
             for name in ("a", "b", "c"):
@@ -4603,6 +4649,25 @@ class StaleInstanceMoveTests(TreeTestCase):
         self.assertValidTrees()
         self.assertEqual(self.get("other").parent, self.get("x"))
 
+    def test_target_updated_after_move(self):
+        """
+        The target's tree fields change with the move (its rght as the new
+        parent, its lft/rght as a sibling moved behind). Its in-memory
+        fields have to follow, or reads like ``get_children()`` are wrong.
+        """
+        fields = ("tree_id", "lft", "rght", "level")
+        for position in ("first-child", "last-child", "left", "right"):
+            with self.subTest(position=position):
+                target = self.get("y")
+                self.get("a").move_to(target, position)
+                self.assertEqual(
+                    [getattr(target, field) for field in fields],
+                    [getattr(self.get("y"), field) for field in fields],
+                )
+                self.assertEqual(
+                    list(target.get_children()), list(self.get("y").get_children())
+                )
+
 
 class RefreshKeepsUnsavedChangesTestCase(TreeTestCase):
     """
@@ -4791,3 +4856,698 @@ class CheckTreeTests(TreeTestCase):
             MultiTableInheritanceA2.objects.check_tree(),
             [f"tree 1: node {child.pk}: level 0, expected 1"],
         )
+
+
+class StaleParentMoveTests(TreeTestCase):
+    """
+    ``save()`` reloads the tree fields of the new parent before moving a node
+    under it. A parent instance loaded before other writes changed its
+    subtree would put the node at an outdated position (#872).
+    """
+
+    def test_reparent_onto_stale_parent(self):
+        a = Genre.objects.create(name="a")
+        a1 = Genre.objects.create(name="a1", parent=a)
+        a2 = Genre.objects.create(name="a2", parent=a)
+        b = Genre.objects.create(name="b")
+        b1 = Genre.objects.create(name="b1", parent=b)
+        stale_a = Genre.objects.get(pk=a.pk)
+        a2x = Genre.objects.create(name="a2x", parent=a2)
+
+        b = Genre.objects.get(pk=b.pk)
+        b.parent = stale_a
+        b.save()
+
+        self.assertTreeEqual(
+            Genre.objects.all(),
+            f"""
+            {a.pk} - 1 0 1 12
+            {a1.pk} {a.pk} 1 1 2 3
+            {a2.pk} {a.pk} 1 1 4 7
+            {a2x.pk} {a2.pk} 1 2 5 6
+            {b.pk} {a.pk} 1 1 8 11
+            {b1.pk} {b.pk} 1 2 9 10""",
+        )
+
+
+class NodeMovedFromSaveTests(TreeTestCase):
+    """
+    ``save()`` (and ``move_to()``) send ``node_moved`` after the node has been
+    saved, and not at all if saving fails (#873).
+    """
+
+    def setUp(self):
+        self.a = Genre.objects.create(name="a")
+        self.a2 = Genre.objects.create(name="a2", parent=self.a)
+        self.b = Genre.objects.create(name="b")
+        self.b1 = Genre.objects.create(name="b1", parent=self.b)
+
+    def assertReceiverSeesSavedNode(self, move):
+        seen = []
+
+        def receiver(instance, target, **kwargs):
+            node = Genre.objects.get(pk=instance.pk)
+            seen.append(
+                (
+                    node.parent_id,
+                    node.name,
+                    node.tree_id,
+                    [child.name for child in target.get_children()],
+                )
+            )
+
+        node_moved.connect(receiver, sender=Genre)
+        try:
+            a2 = Genre.objects.get(pk=self.a2.pk)
+            a2.name = "renamed"
+            move(a2, Genre.objects.get(pk=self.b1.pk))
+        finally:
+            node_moved.disconnect(receiver, sender=Genre)
+
+        self.assertEqual(seen, [(self.b1.pk, "renamed", 2, ["renamed"])])
+
+    def test_receiver_sees_saved_node(self):
+        def move(node, target):
+            node.parent = target
+            node.save()
+
+        self.assertReceiverSeesSavedNode(move)
+
+    def test_receiver_sees_saved_node_move_to(self):
+        self.assertReceiverSeesSavedNode(lambda node, target: node.move_to(target))
+
+    def test_receiver_saving_instance_does_not_move_again(self):
+        calls = []
+
+        def receiver(instance, **kwargs):
+            calls.append(instance.pk)
+            instance.name = "renamed"
+            instance.save()
+
+        node_moved.connect(receiver, sender=Genre)
+        try:
+            a2 = Genre.objects.get(pk=self.a2.pk)
+            a2.parent = self.b1
+            a2.save()
+        finally:
+            node_moved.disconnect(receiver, sender=Genre)
+
+        self.assertEqual(calls, [self.a2.pk])
+        a2 = Genre.objects.get(pk=self.a2.pk)
+        self.assertEqual((a2.name, a2.parent_id), ("renamed", self.b1.pk))
+
+    def test_not_sent_if_save_fails(self):
+        calls = []
+
+        def receiver(**kwargs):
+            calls.append(kwargs)
+
+        def fail(**kwargs):
+            raise ValueError
+
+        node_moved.connect(receiver, sender=Genre)
+        pre_save.connect(fail, sender=Genre)
+        try:
+            a2 = Genre.objects.get(pk=self.a2.pk)
+            a2.parent = self.b
+            with self.assertRaises(ValueError):
+                a2.save()
+        finally:
+            node_moved.disconnect(receiver, sender=Genre)
+            pre_save.disconnect(fail, sender=Genre)
+
+        self.assertEqual(calls, [])
+
+
+class ReadReplicaRouter:
+    def db_for_read(self, model, **hints):
+        return "secondary"
+
+    def db_for_write(self, model, **hints):
+        return "default"
+
+
+class DeleteTransactionDatabaseTests(TreeTestCase):
+    """
+    ``delete()`` opens its transaction on the database it writes to, also
+    for instances not bound to a database and with a router sending reads
+    elsewhere (#874).
+    """
+
+    databases = {"default", "secondary"}
+
+    def test_refused_delete_of_unloaded_instance(self):
+        # The same tree on both databases, like on a primary and its replica.
+        for db in ("default", "secondary"):
+            root = Genre(name="r")
+            root.save(using=db)
+            x = Genre(name="x", parent=root)
+            x.save(using=db)
+            Genre(name="y", parent=root).save(using=db)
+        ProtectedGenreRef.objects.create(genre=x)
+        before = get_tree_details(Genre.objects.using("default").all())
+
+        with (
+            override_settings(DATABASE_ROUTERS=["myapp.tests.ReadReplicaRouter"]),
+            self.assertRaises(ProtectedError),
+        ):
+            Genre(pk=x.pk).delete()
+
+        self.assertTreeEqual(Genre.objects.using("default").all(), before)
+
+
+class SaveFailed(Exception):
+    pass
+
+
+@contextlib.contextmanager
+def failing_save(model, signal=pre_save):
+    """
+    Makes ``save()`` of ``model`` fail inside Django's ``save()``, i.e. after
+    MPTT has run its tree SQL.
+    """
+
+    def receiver(**kwargs):
+        raise SaveFailed
+
+    signal.connect(receiver, sender=model, weak=False)
+    try:
+        yield
+    finally:
+        signal.disconnect(receiver, sender=model)
+
+
+@contextlib.contextmanager
+def capture_signal(signal, sender):
+    calls = []
+
+    def receiver(**kwargs):
+        calls.append(kwargs)
+
+    signal.connect(receiver, sender=sender, weak=False)
+    try:
+        yield calls
+    finally:
+        signal.disconnect(receiver, sender=sender)
+
+
+class SaveAtomicityAutocommitTests(TreeCheckMixin, TransactionTestCase):
+    """
+    ``TestCase`` wraps every test in a transaction, so in
+    ``SaveAtomicityTests`` ``atomic()`` only creates savepoints. Here
+    django-mptt's ``atomic()`` is the outermost block in autocommit mode.
+    """
+
+    def setUp(self):
+        self.a = Genre.objects.create(name="a")
+        self.a1 = Genre.objects.create(name="a1", parent=self.a)
+        self.b = Genre.objects.create(name="b")
+        self.before = get_tree_details(Genre.objects.all())
+
+    def assertRolledBack(self, save):
+        self.assertFalse(transaction.get_connection().in_atomic_block)
+        with failing_save(Genre), self.assertRaises(SaveFailed):
+            save()
+        self.assertEqual(get_tree_details(Genre.objects.all()), self.before)
+
+    def test_move(self):
+        self.b.parent = self.a1
+        self.assertRolledBack(self.b.save)
+
+    def test_insert(self):
+        self.assertRolledBack(Genre(name="a2", parent=self.a).save)
+
+    def test_move_to(self):
+        self.assertRolledBack(lambda: self.a1.move_to(self.b))
+
+
+class SaveAtomicityTests(TreeTestCase):
+    """
+    Tree SQL is rolled back if saving the node fails (#871), ``node_moved`` is
+    only sent after a successful save (#873) and a root node made a child
+    inside ``delay_mptt_updates()`` only closes its old tree on success (#871).
+    """
+
+    def setUp(self):
+        self.a = Genre.objects.create(name="a")
+        self.a1 = Genre.objects.create(name="a1", parent=self.a)
+        self.a2 = Genre.objects.create(name="a2", parent=self.a)
+        self.b = Genre.objects.create(name="b")
+        self.b1 = Genre.objects.create(name="b1", parent=self.b)
+        self.c = Genre.objects.create(name="c")
+        self.before = get_tree_details(Genre.objects.all())
+
+    def get(self, name):
+        return Genre.objects.get(name=name)
+
+    def named_tree(self):
+        """
+        ``get_tree_details()`` with names instead of primary keys, which
+        depend on the database: PostgreSQL doesn't reset sequences when a
+        test's transaction is rolled back.
+        """
+        names = dict(Genre.objects.values_list("pk", "name"))
+        rows = []
+        for line in get_tree_details(Genre.objects.all()).splitlines():
+            pk, parent, *fields = line.split()
+            parent = parent if parent == "-" else names[int(parent)]
+            rows.append(" ".join([names[int(pk)], parent, *fields]))
+        return "\n".join(rows)
+
+    def assertSaveRolledBack(self, node, parent):
+        node.parent = parent
+        with (
+            capture_signal(node_moved, Genre) as calls,
+            failing_save(Genre),
+            self.assertRaises(SaveFailed),
+        ):
+            node.save()
+        self.assertTreeEqual(Genre.objects.all(), self.before)
+        self.assertEqual(len(calls), 0)
+
+    def test_move_within_tree_rolled_back(self):
+        self.assertSaveRolledBack(self.get("a2"), self.get("a1"))
+
+    def test_move_to_other_tree_rolled_back(self):
+        self.assertSaveRolledBack(self.get("b1"), self.get("a1"))
+
+    def test_root_to_child_rolled_back(self):
+        self.assertSaveRolledBack(self.get("b"), self.get("a1"))
+
+    def test_child_to_root_rolled_back(self):
+        self.assertSaveRolledBack(self.get("a1"), None)
+
+    def test_insert_rolled_back(self):
+        self.assertSaveRolledBack(Genre(name="new"), self.get("a1"))
+
+    def test_unique_violation_rolled_back(self):
+        a2 = self.get("a2")
+        a2.parent = self.get("b")
+        a2.name = "c"
+        with (
+            capture_signal(node_moved, Genre) as calls,
+            self.assertRaises(IntegrityError),
+        ):
+            a2.save()
+        self.assertTreeEqual(Genre.objects.all(), self.before)
+        self.assertEqual(len(calls), 0)
+
+    def assertMoveRolledBack(self, move):
+        with (
+            capture_signal(node_moved, Genre) as calls,
+            failing_save(Genre),
+            self.assertRaises(SaveFailed),
+        ):
+            move()
+        self.assertTreeEqual(Genre.objects.all(), self.before)
+        self.assertEqual(len(calls), 0)
+
+    def test_move_to_rolled_back(self):
+        self.assertMoveRolledBack(lambda: self.get("a2").move_to(self.get("b1")))
+        self.assertMoveRolledBack(lambda: self.get("b").move_to(self.get("a1")))
+
+    def test_move_node_rolled_back(self):
+        self.assertMoveRolledBack(lambda: Genre.objects.move_node(self.get("a1"), None))
+        self.assertMoveRolledBack(
+            lambda: Genre.objects.move_node(self.get("c"), self.get("a"), "left")
+        )
+
+    @contextlib.contextmanager
+    def raising_node_moved_receiver(self):
+        """
+        A ``node_moved`` receiver that writes to another node and raises:
+        the move, the other fields of the moved node and the receiver's
+        write have to be rolled back.
+        """
+
+        def receiver(**kwargs):
+            Genre.objects.filter(name="c").update(name="c-changed")
+            raise SaveFailed
+
+        node_moved.connect(receiver, sender=Genre, weak=False)
+        try:
+            with self.assertRaises(SaveFailed):
+                yield
+        finally:
+            node_moved.disconnect(receiver, sender=Genre)
+        self.assertTreeEqual(Genre.objects.all(), self.before)
+        self.assertEqual(
+            sorted(Genre.objects.values_list("name", flat=True)),
+            ["a", "a1", "a2", "b", "b1", "c"],
+        )
+
+    def test_raising_node_moved_receiver_rolls_back_save(self):
+        a2 = self.get("a2")
+        a2.parent = self.get("b1")
+        a2.name = "a2-renamed"
+        with self.raising_node_moved_receiver():
+            a2.save()
+        # The in-memory state is restored, so retrying saves everything.
+        a2.save()
+        a2 = Genre.objects.get(pk=a2.pk)
+        self.assertEqual((a2.name, a2.parent_id), ("a2-renamed", self.get("b1").pk))
+
+    def test_raising_node_moved_receiver_rolls_back_move_to(self):
+        a2 = self.get("a2")
+        a2.name = "a2-renamed"
+        with self.raising_node_moved_receiver():
+            a2.move_to(self.get("b1"))
+
+    def test_failed_save_keeps_outer_transaction_usable(self):
+        with transaction.atomic():
+            a2 = self.get("a2")
+            a2.parent = self.get("b1")
+            with failing_save(Genre):
+                try:
+                    a2.save()
+                except SaveFailed:
+                    pass
+            # Would raise TransactionManagementError if the failed save
+            # had broken the outer transaction.
+            Genre.objects.create(name="c1", parent=self.get("c"))
+        self.assertTreeEqual(
+            self.named_tree(),
+            """
+            a - 1 0 1 6
+            a1 a 1 1 2 3
+            a2 a 1 1 4 5
+            b - 2 0 1 4
+            b1 b 2 1 2 3
+            c - 3 0 1 4
+            c1 c 3 1 2 3""",
+        )
+
+    def test_failed_root_to_child_in_delay_mptt_updates(self):
+        b = self.get("b")
+        b.parent = self.get("a1")
+        with Genre.objects.delay_mptt_updates():
+            with failing_save(Genre), self.assertRaises(SaveFailed):
+                b.save()
+            # Closing the gap of b's tree would give c the tree_id of b.
+            self.assertTreeEqual(Genre.objects.all(), self.before)
+        self.assertTreeEqual(Genre.objects.all(), self.before)
+
+    def assertTreeValid(self, model):
+        """
+        A valid tree survives a rebuild unchanged (rebuild keeps the sibling
+        order of lft).
+        """
+        tree = get_tree_details(model.objects.all())
+        model.objects.rebuild()
+        self.assertTreeEqual(model.objects.all(), tree)
+
+    def test_retry_move_after_integrity_error(self):
+        a2 = self.get("a2")
+        a2.parent = self.get("b")
+        a2.name = "c"
+        with self.assertRaises(IntegrityError):
+            a2.save()
+        self.assertTreeEqual(Genre.objects.all(), self.before)
+
+        a2.name = "a2"
+        with capture_signal(node_moved, Genre) as calls:
+            a2.save()
+        self.assertTreeEqual(
+            self.named_tree(),
+            """
+            a - 1 0 1 4
+            a1 a 1 1 2 3
+            b - 2 0 1 6
+            b1 b 2 1 2 3
+            a2 b 2 1 4 5
+            c - 3 0 1 2""",
+        )
+        self.assertEqual(get_tree_details([a2]), get_tree_details([self.get("a2")]))
+        self.assertEqual(len(calls), 1)
+
+    def test_retry_insert_after_integrity_error(self):
+        node = Genre(name="a1", parent=self.get("a"))
+        with self.assertRaises(IntegrityError):
+            node.save()
+        self.assertTreeEqual(Genre.objects.all(), self.before)
+
+        node.name = "a3"
+        node.save()
+        self.assertTreeEqual(
+            self.named_tree(),
+            """
+            a - 1 0 1 8
+            a1 a 1 1 2 3
+            a2 a 1 1 4 5
+            a3 a 1 1 6 7
+            b - 2 0 1 4
+            b1 b 2 1 2 3
+            c - 3 0 1 2""",
+        )
+        self.assertEqual(
+            get_tree_details([node]), get_tree_details([Genre.objects.get(pk=node.pk)])
+        )
+
+    def test_plain_save_after_failed_move_to(self):
+        a2 = self.get("a2")
+        with failing_save(Genre), self.assertRaises(SaveFailed):
+            a2.move_to(self.get("b1"))
+        self.assertTreeEqual(Genre.objects.all(), self.before)
+
+        a2.name = "renamed"
+        a2.save()
+        self.assertTreeEqual(Genre.objects.all(), self.before)
+        a2 = Genre.objects.get(pk=a2.pk)
+        self.assertEqual(a2.name, "renamed")
+        self.assertEqual(a2.parent_id, self.a.pk)
+
+    def test_retry_root_to_child_in_delay_mptt_updates(self):
+        with Genre.objects.delay_mptt_updates():
+            b = self.get("b")
+            b.parent = self.get("a1")
+            with failing_save(Genre), self.assertRaises(SaveFailed):
+                b.save()
+            b.save()
+        self.assertTreeEqual(
+            self.named_tree(),
+            """
+            a - 1 0 1 10
+            a1 a 1 1 2 7
+            b a1 1 2 3 6
+            b1 b 1 3 4 5
+            a2 a 1 1 8 9
+            c - 2 0 1 2""",
+        )
+
+    def test_insert_node_save_rolled_back(self):
+        for insert in (
+            lambda: Genre.objects.insert_node(
+                Genre(name="x"), self.get("a1"), save=True
+            ),
+            lambda: Genre(name="y").insert_at(self.get("a1"), save=True),
+            lambda: Genre(name="z").insert_at(self.get("b"), "left", save=True),
+            lambda: Genre(name="z").insert_at(self.get("a"), "right", save=True),
+        ):
+            with failing_save(Genre), self.assertRaises(SaveFailed):
+                insert()
+            self.assertTreeEqual(Genre.objects.all(), self.before)
+
+    def test_retry_insert_node_save(self):
+        node = Genre(name="x")
+        with failing_save(Genre), self.assertRaises(SaveFailed):
+            Genre.objects.insert_node(node, self.get("a1"), save=True)
+        self.assertIsNone(node.parent_id)
+        Genre.objects.insert_node(node, self.get("a1"), save=True)
+        self.assertEqual(node.parent_id, self.a1.pk)
+        self.assertTreeEqual(
+            self.named_tree(),
+            """
+            a - 1 0 1 8
+            a1 a 1 1 2 5
+            x a1 1 2 3 4
+            a2 a 1 1 6 7
+            b - 2 0 1 4
+            b1 b 2 1 2 3
+            c - 3 0 1 2""",
+        )
+
+    def test_retry_insert_at_root_save(self):
+        for target, position in (("b", "left"), ("a", "right")):
+            node = Genre(name=f"z-{target}")
+            with failing_save(Genre), self.assertRaises(SaveFailed):
+                node.insert_at(self.get(target), position, save=True)
+            node.insert_at(self.get(target), position, save=True)
+            self.assertIsNone(node.parent_id)
+            # Both ("b", "left") and ("a", "right") place the new root as tree 2.
+            self.assertEqual(node.tree_id, 2)
+            self.assertEqual(Genre.objects.count(), len(self.before.split("\n")) + 1)
+            self.assertTreeValid(Genre)
+            Genre.objects.filter(pk=node.pk).delete()
+            Genre.objects.rebuild()
+            self.assertTreeEqual(Genre.objects.all(), self.before)
+
+    def test_retry_copied_node_after_post_save_error(self):
+        node = self.get("a1")
+        node.pk = None
+        node._state.adding = True
+        node.name = "a1-copy"
+        with failing_save(Genre, signal=post_save), self.assertRaises(SaveFailed):
+            node.save()
+        self.assertIsNone(node.pk)
+        self.assertTrue(node._state.adding)
+        self.assertTreeEqual(Genre.objects.all(), self.before)
+
+        node.save()
+        self.assertIsNotNone(node.pk)
+        self.assertTreeValid(Genre)
+        self.assertEqual(Genre.objects.get(pk=node.pk).parent_id, self.a.pk)
+
+    def test_post_save_error_on_prepared_insert_keeps_pk(self):
+        root = ConcreteModel.objects.create(name="r")
+        node = ConcreteModel(name="c")
+        ConcreteModel.objects.insert_node(node, root, save=False)
+        with (
+            failing_save(ConcreteModel, signal=post_save),
+            self.assertRaises(SaveFailed),
+        ):
+            node.save()
+        # No savepoint ran, so the INSERT persisted and pk must stay set.
+        saved_pk = node.pk
+        self.assertIsNotNone(saved_pk)
+        self.assertFalse(node._state.adding)
+        # Retrying save() must UPDATE the existing row, not insert a duplicate.
+        node.name = "c2"
+        node.save()
+        self.assertEqual(node.pk, saved_pk)
+        self.assertEqual(ConcreteModel.objects.count(), 2)
+        self.assertTreeValid(ConcreteModel)
+
+    def test_post_save_error_on_delayed_child_insert_keeps_pk(self):
+        root = ConcreteModel.objects.create(name="r")
+        node = ConcreteModel(name="c", parent=root)
+        with ConcreteModel.objects.delay_mptt_updates():
+            with (
+                failing_save(ConcreteModel, signal=post_save),
+                self.assertRaises(SaveFailed),
+            ):
+                node.save()
+            saved_pk = node.pk
+            self.assertIsNotNone(saved_pk)
+            self.assertFalse(node._state.adding)
+            node.name = "c2"
+            node.save()
+            self.assertEqual(node.pk, saved_pk)
+        self.assertEqual(ConcreteModel.objects.count(), 2)
+        self.assertTreeValid(ConcreteModel)
+
+    def test_prepared_insert_needs_no_savepoint(self):
+        node = Genre(name="x")
+        Genre.objects.insert_node(node, self.get("a1"), save=False)
+        with self.assertNumQueries(1):
+            # Only the INSERT, insert_node() has already made space.
+            node.save()
+
+    def test_failed_root_insert_keeps_delayed_tree_changes(self):
+        b, c, d = (OrderedInsertion.objects.create(name=name) for name in "bcd")
+        with OrderedInsertion.objects.delay_mptt_updates():
+            # Marks tree 3 as modified.
+            OrderedInsertion.objects.create(name="d1", parent=d)
+            # Makes space for a tree in front of b, shifting the tracked
+            # tree_id to 4, then fails and is rolled back.
+            with failing_save(OrderedInsertion), self.assertRaises(SaveFailed):
+                OrderedInsertion.objects.create(name="a")
+        d1 = OrderedInsertion.objects.get(name="d1")
+        self.assertTreeEqual(
+            OrderedInsertion.objects.all(),
+            f"""
+            {b.pk} - 1 0 1 2
+            {c.pk} - 2 0 1 2
+            {d.pk} - 3 0 1 4
+            {d1.pk} {d.pk} 3 1 2 3""",
+        )
+
+
+class TreeSqlAtomicityTests(TreeTestCase):
+    """
+    The tree writes of every public write operation run inside an atomic
+    block opened by django-mptt, so that they are rolled back together with
+    a failing save (#871). Guards the up-front decision in ``MPTTModel.save()``
+    whether a save runs tree SQL: a path it misses fails here.
+    """
+
+    @contextlib.contextmanager
+    def assertTreeWritesAtomic(self):
+        baseline = len(connection.atomic_blocks)
+        outside = []
+
+        def check(method):
+            def wrapper(manager, *args, **kwargs):
+                if len(connection.atomic_blocks) <= baseline:
+                    outside.append(method.__name__)
+                return method(manager, *args, **kwargs)
+
+            return wrapper
+
+        with (
+            unittest.mock.patch.object(
+                TreeManager,
+                "_execute_tree_sql",
+                check(TreeManager._execute_tree_sql),
+            ),
+            unittest.mock.patch.object(
+                TreeManager, "_mptt_update", check(TreeManager._mptt_update)
+            ),
+        ):
+            yield
+        self.assertEqual(outside, [])
+
+    def setUp(self):
+        self.a = Genre.objects.create(name="a")
+        self.a1 = Genre.objects.create(name="a1", parent=self.a)
+        self.a2 = Genre.objects.create(name="a2", parent=self.a)
+        self.b = Genre.objects.create(name="b")
+        self.b1 = Genre.objects.create(name="b1", parent=self.b)
+
+    def get(self, name):
+        return Genre.objects.get(name=name)
+
+    def move(self, name, parent):
+        node = self.get(name)
+        node.parent = parent and self.get(parent)
+        with self.assertTreeWritesAtomic():
+            node.save()
+
+    def test_inserts(self):
+        with self.assertTreeWritesAtomic():
+            Genre.objects.create(name="a3", parent=self.a)
+            Genre.objects.create(name="c")
+            Genre.objects.insert_node(Genre(name="x"), self.b, save=True)
+            Genre(name="y").insert_at(self.b1, "left", save=True)
+
+    def test_moves(self):
+        self.move("a2", "a1")
+        self.move("b1", "a1")
+        self.move("b", "a2")
+        self.move("a1", None)
+        with self.assertTreeWritesAtomic():
+            self.get("a2").move_to(self.get("b1"), "right")
+            self.get("a").delete()
+
+    def test_ordered(self):
+        OrderedInsertion.objects.create(name="m")
+        with self.assertTreeWritesAtomic():
+            node = OrderedInsertion.objects.create(name="c")
+            OrderedInsertion.objects.create(name="d", parent=node)
+            node.name = "z"
+            node.save()
+
+    def test_delay_root_to_child(self):
+        with Genre.objects.delay_mptt_updates():
+            self.move("b", "a1")
+
+    def test_delay_reparent(self):
+        with Genre.objects.delay_mptt_updates():
+            self.move("a2", "b1")
+
+    def test_delay_ordered_root_insert(self):
+        OrderedInsertion.objects.create(name="m")
+        with (
+            OrderedInsertion.objects.delay_mptt_updates(),
+            self.assertTreeWritesAtomic(),
+        ):
+            OrderedInsertion.objects.create(name="c")

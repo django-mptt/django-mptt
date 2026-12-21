@@ -273,7 +273,24 @@ the signal ``node_moved`` will be sent.
    has already been saved to the database and all MPTT fields (``lft``,
    ``rght``, ``level``, ``tree_id``) reflect the new position. You can
    safely read tree-related attributes from the ``instance`` argument in
-   your signal handler.
+   your signal handler. This also applies to ``save()``, which sends
+   ``node_moved`` after saving a node whose parent (or
+   ``order_insertion_by`` field) has changed. Changes a handler makes to
+   ``instance`` are not saved unless the handler saves them. The signal is
+   sent inside the transaction of the move: an exception raised by a
+   handler rolls the move back, and side effects outside the database
+   (e-mails, caches) belong in ``transaction.on_commit()``.
+
+.. note::
+   ``save()``, ``move_to()``, ``insert_node(..., save=True)`` and
+   ``insert_at(..., save=True)`` run their tree updates and the save of the
+   node atomically: if the save fails, e.g. because of a constraint violation
+   or an exception in a ``pre_save`` or ``post_save`` handler, the tree
+   updates are rolled back too, and the node's in-memory state is restored,
+   so the call can be repeated. Saves that run no tree updates (plain saves
+   of unmoved nodes, nodes prepared with ``insert_node(save=False)``, most
+   inserts inside ``delay_mptt_updates()``) open no transaction and, as in
+   plain Django, keep their row when a ``post_save`` handler raises.
 
 .. note::
    The tree fields (and the parent) of the instance and of ``target`` are

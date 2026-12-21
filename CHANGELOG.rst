@@ -20,6 +20,48 @@ Next version
   record below or next to the target but left its parent empty unless the
   data contained it, so the tree was broken after ``bulk_create()``. The top
   record's parent is now set from ``target`` and ``position``.
+- ``MPTTModel.save()`` now also refreshes the new parent's tree fields from
+  the database before moving, so reparenting onto a stale parent instance
+  no longer corrupts the tree (#872).
+- **Backwards incompatible:** ``node_moved`` was sent by
+  ``MPTTModel.save()`` before the node was saved, so receivers saw the old
+  parent in the database, and also when the save failed. It is now sent
+  after the save, like ``move_node()`` does. Changes a receiver makes to
+  ``instance`` are no longer saved by that ``save()``, the receiver has to
+  save them itself (#873).
+- ``MPTTModel.save()``, ``TreeManager.move_node()`` (and ``move_to()``) and
+  ``TreeManager.insert_node(save=True)`` (and ``insert_at(save=True)``) ran
+  their tree SQL outside a transaction, so a save failing afterwards (a
+  raising ``pre_save`` handler, a constraint violation) left the tree
+  shifted. Inserts and moves now run the tree SQL and the save in one
+  ``transaction.atomic()`` on the database they are written to, which costs
+  two queries (``SAVEPOINT``/``RELEASE``) inside a transaction. ``node_moved``
+  is sent inside that transaction, so a receiver raising an exception rolls
+  the move back too. On failure the
+  node's in-memory state is restored, so the call can simply be repeated;
+  after a failed ``insert_node(save=True)`` that means repeating
+  ``insert_node()``, a plain ``save()`` inserts at the default position
+  (#871).
+- **Backwards incompatible:** because of the above, a raising ``post_save``
+  handler now rolls back inserts and moves (the row and the tree changes).
+  Saves of unmoved nodes, and inserts that run no tree SQL (nodes prepared
+  with ``insert_node(save=False)``, most inserts inside
+  ``delay_mptt_updates()``), get no transaction and keep their row, as in
+  plain Django (#871).
+- ``MPTTModel.save()`` inside ``delay_mptt_updates()`` closed the gap of a
+  root node made a child even if the save failed, giving two trees the same
+  ``tree_id``. The gap is now only closed after a successful save (#871).
+- ``MPTTModel.save()`` of a node prepared with ``insert_node(save=False)``
+  whose ``post_save`` handler raised left the node looking unsaved to
+  django-mptt; saving it again raised ``InvalidMove`` (#871).
+- ``MPTTModel.delete()`` of an instance not loaded from the database (e.g.
+  ``Model(pk=pk).delete()``) closed the gap in a transaction on the database
+  for reads instead of the one for writes when a database router
+  distinguishes them, so a refused delete left the gap closed (#874).
+- ``TreeManager.move_node()`` (and ``move_to()``) left the target instance
+  with its tree fields from before the move, so e.g. ``target.get_children()``
+  right after moving a node below a leaf returned nothing. The target's tree
+  fields are now reloaded after the move, before ``node_moved`` is sent.
 
 0.25 (2026-12-20)
 =================

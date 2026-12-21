@@ -1,3 +1,5 @@
+import contextlib
+import copy
 import inspect
 import operator
 import os
@@ -902,15 +904,49 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             if field.name not in internal_fields and not field.primary_key
         ]
 
+    @contextlib.contextmanager
+    def _mptt_restore_on_error(self):
+        """
+        Restores this instance's in-memory state if the block raises.
+
+        Tree writes run in a transaction which is rolled back on errors.
+        Restoring ``__dict__`` (with shallow copies of ``_state``, its
+        ``fields_cache``, and ``_mptt_cached_fields``) puts back tree fields,
+        parent, ``_mptt_insert_prepared``, deferred fields and
+        ``pk``/``_state.adding`` (if ``post_save`` raises after an ``INSERT``)
+        so a retried save does not corrupt the tree. Other instances changed
+        on the way (a cached parent's ``rght``) are not restored; the next
+        tree write reloads what it needs.
+        """
+        state = self.__dict__.copy()
+        state["_state"] = copy.copy(self._state)
+        state["_state"].fields_cache = self._state.fields_cache.copy()
+        if "_mptt_cached_fields" in state:
+            state["_mptt_cached_fields"] = state["_mptt_cached_fields"].copy()
+        cls = self.__class__
+        tracked = (
+            set(cls._threadlocal.mptt_delayed_tree_changes)
+            if cls._mptt_is_tracking
+            else None
+        )
+        try:
+            yield
+        except BaseException:
+            self.__dict__.clear()
+            self.__dict__.update(state)
+            if tracked is not None and cls._mptt_is_tracking:
+                cls._threadlocal.mptt_delayed_tree_changes = tracked
+            raise
+
     def save(self, *args, **kwargs):
         """
         If this is a new node, sets tree fields up before it is inserted
         into the database, making room in the tree structure as necessary,
         defaulting to making the new node the last child of its parent.
 
-        It the node's left and right edge indicators already been set, we
-        take this as indication that the node has already been set up for
-        insertion, so its tree fields are left untouched.
+        Nodes prepared by ``TreeManager.insert_node(save=False)`` keep the
+        tree fields set up there; any other tree field values of a new node
+        are stale (e.g. when copying a node with ``pk = None``) and replaced.
 
         If this is an existing node and its parent has been changed,
         performs reparenting in the tree structure, defaulting to making the
@@ -956,37 +992,120 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             return super().save(*args, **kwargs)
 
         parent_id = opts.get_raw_field_value(self, opts.parent_attr)
-
-        # determine whether this instance is already in the db
         force_update = kwargs.get("force_update", False)
         force_insert = kwargs.get("force_insert", False)
-        collapse_old_tree = None
         deferred_fields = self.get_deferred_fields()
-        if force_update or (
+        existing = force_update or (
             not force_insert and self._is_saved(using=kwargs.get("using"))
-        ):
-            # it already exists, so do a move
-            old_parent_id = self._mptt_cached_fields[opts.parent_attr]
-            if old_parent_id is DeferredAttribute:
-                same_order = True
-            else:
-                same_order = old_parent_id == parent_id
+        )
+        if existing:
+            change = self._mptt_position_change(parent_id, deferred_fields)
+            # Moves run tree SQL. Inside delay_mptt_updates() a change of
+            # only order_insertion_by fields is just tracked.
+            tree_sql = change == "parent" or (change == "order" and do_updates)
+        else:
+            change = None
+            # Inserts make space in the tree, except for nodes insert_node()
+            # has prepared, and inside delay_mptt_updates() where only
+            # inserting a root in front of another one runs tree SQL.
+            tree_sql = not getattr(self, "_mptt_insert_prepared", False) and (
+                do_updates or (parent_id is None and bool(opts.order_insertion_by))
+            )
 
-            if same_order and len(self._mptt_cached_fields) > 1:
-                for field_name, old_value in self._mptt_cached_fields.items():
-                    if old_value is DeferredAttribute:
-                        if self._meta.get_field(field_name).attname in deferred_fields:
-                            # Still deferred, so it hasn't been changed.
-                            continue
-                        same_order = False
-                        break
-                    if old_value != opts.get_raw_field_value(self, field_name):
-                        same_order = False
-                        break
-                if not do_updates and not same_order:
-                    same_order = True
-                    self.__class__._mptt_track_tree_modified(self._mpttfield("tree_id"))
-            elif (not do_updates) and not same_order and old_parent_id is None:
+        # The tree SQL runs before super().save(). If super().save() fails
+        # (a pre_save or post_save handler raises, a constraint is violated)
+        # it has to be rolled back too, or the tree is corrupted (#871), and
+        # the in-memory state of the node restored, or a retried save would
+        # corrupt it. Saves without tree SQL get no transaction, like in plain
+        # Django. TreeSqlAtomicityTests checks that no tree SQL runs outside.
+        if tree_sql:
+            with (
+                self._mptt_restore_on_error(),
+                transaction.atomic(using=_tm._get_connection().alias),
+            ):
+                moved = self._mptt_save(args, kwargs, _tm, existing, change)
+                self._mptt_saved_and_moved(moved)
+        else:
+            was_adding = self._state.adding
+            try:
+                moved = self._mptt_save(args, kwargs, _tm, existing, change)
+            except BaseException:
+                if was_adding and not self._state.adding:
+                    # A post_save handler raised after the INSERT, which
+                    # stays. A retried save has to see a saved node.
+                    self._mptt_set_saved()
+                raise
+            self._mptt_saved_and_moved(moved)
+
+    save.alters_data = True
+
+    def _mptt_set_saved(self):
+        self.__dict__.pop("_mptt_insert_prepared", None)
+        self._mptt_saved = True
+        self._mptt_meta.update_mptt_cached_fields(self)
+
+    def _mptt_saved_and_moved(self, moved):
+        """
+        Marks the node as saved and sends ``node_moved`` if it has been moved.
+
+        Sent after the node is saved, so receivers see the new state (#873),
+        and inside the tree write transaction if there is one: a raising
+        receiver rolls the move back like a failing save, instead of
+        ``save()`` raising for a move that stays. Moves currently always run
+        tree SQL and so have a transaction; a move without one has nothing to
+        roll back. The cached fields are updated first, so a receiver calling
+        ``instance.save()`` doesn't move the node again.
+        """
+        self._mptt_set_saved()
+        if moved:
+            node_moved.send(
+                sender=self.__class__,
+                instance=self,
+                target=getattr(self, self._mptt_meta.parent_attr),
+            )
+
+    def _mptt_position_change(self, parent_id, deferred_fields):
+        """
+        Compares the parent and the ``order_insertion_by`` fields with the
+        values cached when the node was loaded or last saved. Returns
+        ``"parent"`` if the parent differs, ``"order"`` if only one of the
+        other fields does, else ``None``.
+        """
+        opts = self._mptt_meta
+        old_parent_id = self._mptt_cached_fields[opts.parent_attr]
+        if old_parent_id is not DeferredAttribute and old_parent_id != parent_id:
+            return "parent"
+        if len(self._mptt_cached_fields) > 1:
+            for field_name, old_value in self._mptt_cached_fields.items():
+                if old_value is DeferredAttribute:
+                    if self._meta.get_field(field_name).attname in deferred_fields:
+                        # Still deferred, so it hasn't been changed.
+                        continue
+                    return "order"
+                if old_value != opts.get_raw_field_value(self, field_name):
+                    return "order"
+        return None
+
+    def _mptt_save(self, args, kwargs, _tm, existing, change):
+        """
+        The part of ``save()`` which runs in the tree write transaction, if
+        there is one. Returns whether the node has been moved.
+        """
+        opts = self._mptt_meta
+        do_updates = self.__class__._mptt_updates_enabled
+        track_updates = self.__class__._mptt_is_tracking
+        moved = False
+        parent_id = opts.get_raw_field_value(self, opts.parent_attr)
+        collapse_old_tree = None
+        if existing:
+            old_parent_id = self._mptt_cached_fields[opts.parent_attr]
+            same_order = change is None
+            if not do_updates and change == "order":
+                # The rebuild at the end of delay_mptt_updates() sorts the
+                # node in.
+                same_order = True
+                self.__class__._mptt_track_tree_modified(self._mpttfield("tree_id"))
+            elif not do_updates and change == "parent" and old_parent_id is None:
                 # the old tree no longer exists, so we need to collapse it.
                 collapse_old_tree = self._mpttfield("tree_id")
                 parent = getattr(self, opts.parent_attr)
@@ -1001,15 +1120,17 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                 same_order = True
 
             if not same_order:
-                if not track_updates:
-                    # Refresh MPTT tree fields from the database before moving.
-                    # Another save may have already reshuffled tree_ids since
-                    # this instance was loaded; using stale in-memory values
-                    # in _make_sibling_of_root_node corrupts the tree (#687).
-                    # Skip inside delay_mptt_updates(): the tracking layer
-                    # manages tree state there independently.
-                    self._mptt_refresh_fields(opts.tree_fields)
+                moved = True
                 parent = getattr(self, opts.parent_attr)
+                if not track_updates:
+                    # Refresh MPTT tree fields of this node and of the new
+                    # parent from the database before moving. Another save may
+                    # have reshuffled tree_ids (#687) or shifted parent.rght
+                    # (#872) since the instances were loaded; using stale
+                    # in-memory values corrupts the tree. Skip inside
+                    # delay_mptt_updates(): the tracking layer manages tree
+                    # state there independently.
+                    self._mptt_refresh_fields(opts.tree_fields, parent)
                 opts.set_raw_field_value(self, opts.parent_attr, old_parent_id)
                 try:
                     right_sibling = opts.get_ordered_insertion_target(self, parent)
@@ -1069,13 +1190,6 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                     # Make sure the new parent is always
                     # restored on the way out in case of errors.
                     opts.set_raw_field_value(self, opts.parent_attr, parent_id)
-
-                # If there were no exceptions raised then send a moved signal
-                node_moved.send(
-                    sender=self.__class__,
-                    instance=self,
-                    target=getattr(self, opts.parent_attr),
-                )
             else:
                 opts.set_raw_field_value(self, opts.parent_attr, parent_id)
                 if not track_updates:
@@ -1133,17 +1247,12 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                     self.insert_at(
                         parent, position="last-child", allow_existing_pk=True
                     )
-        try:
-            super().save(*args, **kwargs)
-        finally:
-            if collapse_old_tree is not None:
-                _tm._create_tree_space(collapse_old_tree, -1)
-
-        self.__dict__.pop("_mptt_insert_prepared", None)
-        self._mptt_saved = True
-        opts.update_mptt_cached_fields(self)
-
-    save.alters_data = True
+        super().save(*args, **kwargs)
+        # Only after a successful save: closing the gap of a node that is
+        # still a root in the database would duplicate tree_ids (#871).
+        if collapse_old_tree is not None:
+            _tm._create_tree_space(collapse_old_tree, -1)
+        return moved
 
     def delete(self, *args, **kwargs):
         """Calling ``delete`` on a node will delete it as well as its full
@@ -1177,7 +1286,9 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         # Close the gap before deleting so that post_delete handlers see a
         # consistent tree, but roll it back if Django refuses the delete
         # (PROTECT, RESTRICT) or anything else fails.
-        with transaction.atomic(using=_tm.db):
+        # The write database: _tm.db would be the read database for an
+        # instance not bound to a database (#874).
+        with transaction.atomic(using=_tm._get_connection().alias):
             _tm._close_gap(tree_width, target_right, tree_id)
             result = super().delete(*args, **kwargs)
         parent = cached_field_value(self, self._mptt_meta.parent_attr)
@@ -1188,24 +1299,36 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
 
     delete.alters_data = True
 
-    def _mptt_refresh_fields(self, fields):
+    def _mptt_refresh_fields(self, fields, *others):
         """
-        Load the given fields from the database. Unlike ``refresh_from_db()``
-        this doesn't instantiate the model: a custom ``__init__`` or a
-        ``post_init`` handler reading another (deferred) field there would
-        make ``refresh_from_db()`` copy that field's database value over
-        unsaved changes, too.
+        Load the given fields of this node, and of the saved nodes in
+        ``others``, from the database in one query. Unlike
+        ``refresh_from_db()`` this doesn't instantiate the model: a custom
+        ``__init__`` or a ``post_init`` handler reading another (deferred)
+        field there would make ``refresh_from_db()`` copy that field's
+        database value over unsaved changes, too. Queries the tree model, so
+        that MTI nodes of another subclass are found too.
         """
         attnames = [self._meta.get_field(field).attname for field in fields]
-        values = (
-            type(self)
-            ._base_manager.using(self._state.db)
-            .filter(pk=self.pk)
-            .values(*attnames)
-            .get()
+        nodes = {self.pk: self}
+        for other in others:
+            if other is not None and other.pk is not None:
+                nodes.setdefault(other.pk, other)
+        rows = (
+            self._tree_manager.tree_model._base_manager.using(self._state.db)
+            .filter(pk__in=nodes)
+            .values("pk", *attnames)
         )
-        for attname, value in values.items():
-            setattr(self, attname, value)
+        found = False
+        for row in rows:
+            node = nodes[row.pop("pk")]
+            found = found or node is self
+            for attname, value in row.items():
+                setattr(node, attname, value)
+        if not found:
+            raise type(self).DoesNotExist(
+                f"{type(self)._meta.object_name} matching query does not exist."
+            )
 
     def _mptt_refresh(self):
         if not self.pk:
