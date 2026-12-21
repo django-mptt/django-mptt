@@ -588,6 +588,17 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         set the node's parent and let mptt call this during save.
         """
 
+        if self._db is None:
+            # Like move_node(): all queries go to the node's write database.
+            node._mptt_use_write_db()
+            return self.db_manager(node._state.db).insert_node(
+                node,
+                target,
+                position,
+                save,
+                allow_existing_pk=allow_existing_pk,
+                refresh_target=refresh_target,
+            )
         if node.pk and not allow_existing_pk and self.filter(pk=node.pk).exists():
             raise ValueError(_("Cannot insert a node which has already been saved."))
 
@@ -628,8 +639,9 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             setattr(node, self.parent_attr, None)
         elif target.is_root_node() and position in ["left", "right"]:
             if refresh_target:
-                # Ensure mptt values on target are not stale.
-                target._mptt_refresh()
+                # Ensure mptt values on target are not stale. From this
+                # manager's database, the target may come from a replica.
+                target._mptt_refresh(using=self.db)
 
             target_tree_id = getattr(target, self.tree_id_attr)
             if position == "left":
@@ -650,8 +662,9 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             setattr(node, self.level_attr, 0)
 
             if refresh_target:
-                # Ensure mptt values on target are not stale.
-                target._mptt_refresh()
+                # Ensure mptt values on target are not stale. From this
+                # manager's database, the target may come from a replica.
+                target._mptt_refresh(using=self.db)
 
             (
                 space_target,
@@ -762,9 +775,11 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         ``MPTTMeta.order_insertion_by``.  In most cases you should just
         move the node yourself by setting node.parent.
         """
-        if self._db is None and node._state.db:
+        if self._db is None:
             # All raw SQL and ORM queries of the move have to go to the
-            # node's database, not to the router's default (#685).
+            # database the node is written to (#685), not to a read replica
+            # it was loaded from (#875).
+            node._mptt_use_write_db()
             return self.db_manager(node._state.db).move_node(node, target, position)
         if not self.tree_model._mptt_is_tracking:
             # The move calculations use the in-memory tree fields of both
@@ -797,7 +812,9 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         fields = list(self.model._mptt_meta.tree_fields)
         if include_parent:
             fields.append(self.parent_attr)
-        node._mptt_refresh_fields(fields)
+        # From this manager's database: the target of a move may come from
+        # a read replica (#875).
+        node._mptt_refresh_fields(fields, using=self.db)
         if include_parent:
             node._mptt_cached_fields[self.parent_attr] = (
                 node._mptt_meta.get_raw_field_value(node, self.parent_attr)

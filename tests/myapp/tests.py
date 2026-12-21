@@ -15,7 +15,7 @@ from django.contrib.admin.views.main import ChangeList
 from django.contrib.auth.models import Group, Permission, User
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.exceptions import PermissionDenied
-from django.db import IntegrityError, connection, transaction
+from django.db import IntegrityError, connection, connections, transaction
 from django.db.models import Index, ProtectedError, Q, RestrictedError
 from django.db.models.query_utils import DeferredAttribute
 from django.db.models.signals import post_delete, post_init, post_save, pre_save
@@ -26,6 +26,7 @@ from django.test import (
     TransactionTestCase,
     override_settings,
 )
+from django.test.utils import CaptureQueriesContext
 from model_bakery import baker
 
 from mptt.admin import MPTTModelAdmin, TreeRelatedFieldListFilter
@@ -4986,6 +4987,10 @@ class ReadReplicaRouter:
     def db_for_write(self, model, **hints):
         return "default"
 
+    def allow_relation(self, obj1, obj2, **hints):
+        # Primary and replica hold the same data.
+        return True
+
 
 class DeleteTransactionDatabaseTests(TreeTestCase):
     """
@@ -5014,6 +5019,104 @@ class DeleteTransactionDatabaseTests(TreeTestCase):
             Genre(pk=x.pk).delete()
 
         self.assertTreeEqual(Genre.objects.using("default").all(), before)
+
+
+@override_settings(DATABASE_ROUTERS=["myapp.tests.ReadReplicaRouter"])
+class ReadReplicaWriteTests(TreeTestCase):
+    """
+    Tree writes go to the write database, also for instances loaded from a
+    read replica (#875). ``secondary`` plays the replica: it has the same
+    tree, but no write may touch it, and no read during a write either, a
+    real replica may lag behind.
+    """
+
+    databases = {"default", "secondary"}
+
+    def setUp(self):
+        # The same tree on both databases, like on a primary and its replica.
+        for db in ("default", "secondary"):
+            r = Genre(name="r")
+            r.save(using=db)
+            Genre(name="x", parent=r).save(using=db)
+            Genre(name="y", parent=r).save(using=db)
+        self.replica_before = get_tree_details(Genre.objects.using("secondary").all())
+
+    def get(self, name):
+        node = Genre.objects.get(name=name)
+        self.assertEqual(node._state.db, "secondary")
+        return node
+
+    def assertWritesToPrimary(self, write, expected):
+        with CaptureQueriesContext(connections["secondary"]) as replica:
+            write()
+        self.assertEqual([q["sql"] for q in replica.captured_queries], [])
+        self.assertTreeEqual(Genre.objects.using("default").all(), expected)
+        self.assertTreeEqual(
+            Genre.objects.using("secondary").all(), self.replica_before
+        )
+
+    def test_delete(self):
+        self.assertWritesToPrimary(
+            self.get("x").delete,
+            """
+            1 - 1 0 1 4
+            3 1 1 1 2 3
+            """,
+        )
+
+    def test_delete_using(self):
+        x = Genre.objects.using("secondary").get(name="x")
+        with CaptureQueriesContext(connections["secondary"]) as replica:
+            x.delete(using="default")
+        self.assertEqual([q["sql"] for q in replica.captured_queries], [])
+        self.assertFalse(Genre.objects.using("default").filter(name="x").exists())
+
+    def test_move_by_save(self):
+        y = self.get("y")
+        y.parent = self.get("x")
+        self.assertWritesToPrimary(
+            y.save,
+            """
+            1 - 1 0 1 6
+            2 1 1 1 2 5
+            3 2 1 2 3 4
+            """,
+        )
+
+    def test_move_to(self):
+        y, x = self.get("y"), self.get("x")
+        self.assertWritesToPrimary(
+            lambda: y.move_to(x),
+            """
+            1 - 1 0 1 6
+            2 1 1 1 2 5
+            3 2 1 2 3 4
+            """,
+        )
+
+    def test_insert_by_save(self):
+        x = self.get("x")
+        self.assertWritesToPrimary(
+            lambda: Genre(name="z", parent=x).save(),
+            """
+            1 - 1 0 1 8
+            2 1 1 1 2 5
+            4 2 1 2 3 4
+            3 1 1 1 6 7
+            """,
+        )
+
+    def test_insert_at(self):
+        x = self.get("x")
+        self.assertWritesToPrimary(
+            lambda: Genre(name="z").insert_at(x, "first-child", save=True),
+            """
+            1 - 1 0 1 8
+            2 1 1 1 2 5
+            4 2 1 2 3 4
+            3 1 1 1 6 7
+            """,
+        )
 
 
 class SaveFailed(Exception):

@@ -62,6 +62,17 @@ Next version
   with its tree fields from before the move, so e.g. ``target.get_children()``
   right after moving a node below a leaf returned nothing. The target's tree
   fields are now reloaded after the move, before ``node_moved`` is sent.
+- ``MPTTModel.save()``, ``delete()``, ``insert_at()`` and
+  ``TreeManager.move_node()`` (``move_to()``) and ``insert_node()`` ran the
+  tree updates, and the reads they depend on, on the database the instance
+  was loaded from, while Django wrote the row to the database the router
+  picks for writes. With a read-replica router the tree was changed on the
+  replica (or the update failed there) and the primary's tree broke. They now
+  use the write database, like Django: ``using`` if given, else
+  ``router.db_for_write()``, which without routers is still the database the
+  instance was loaded from. ``delete(using=...)`` now respects ``using``.
+  Like after Django's ``save()``, the instance stays bound to the write
+  database (#875).
 
 0.25 (2026-12-20)
 =================
