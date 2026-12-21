@@ -112,6 +112,34 @@ def tree_details(text):
 
 
 class TreeTestCase(TestCase):
+    # Every test must leave valid trees behind; tests that break trees on
+    # purpose set this to False.
+    check_trees = True
+
+    def tearDown(self):
+        if self.check_trees:
+            self.assertValidTrees()
+        super().tearDown()
+
+    def assertValidTrees(self):
+        tree_models = [
+            model
+            for model in apps.get_models()
+            if issubclass(model, MPTTModel)
+            and model._tree_manager.tree_model is model
+            and not model._meta.swapped
+            # MultiTableInheritanceB1 has the tree fields, but its parent
+            # field is on the child model, so it isn't a tree of its own.
+            and any(f.name == model._mptt_meta.parent_attr for f in model._meta.fields)
+        ]
+        for alias in self.databases:
+            for model in tree_models:
+                self.assertEqual(
+                    model._tree_manager.db_manager(alias).check_tree(),
+                    [],
+                    f"{model.__name__} on {alias}",
+                )
+
     def assertTreeEqual(self, tree1, tree2):
         if not isinstance(tree1, str):
             tree1 = get_tree_details(tree1)
@@ -838,6 +866,9 @@ class CustomPKNameTestCase(TreeTestCase):
 
 
 class DisabledUpdatesTestCase(TreeTestCase):
+    # disable_mptt_updates() leaves broken trees behind until rebuild().
+    check_trees = False
+
     def setUp(self):
         self.a = ConcreteModel.objects.create(name="a")
         self.b = ConcreteModel.objects.create(name="b", parent=self.a)
@@ -1317,27 +1348,13 @@ class DelayedUpdatesSubtreeMoveTestCase(TreeTestCase):
         Genre.objects.create(name="b1", parent=b)
         Genre.objects.create(name="c")
 
-    def assertValidTree(self):
-        def snapshot():
-            return [
-                (n.name, n.parent_id, n.tree_id, n.lft, n.rght, n.level)
-                for n in Genre.objects.order_by("pk")
-            ]
-
-        before = snapshot()
-        Genre.objects.rebuild()
-        self.assertEqual(before, snapshot())
-
     def move(self, name, parent_name):
         with Genre.objects.delay_mptt_updates():
             node = Genre.objects.get(name=name)
             node.parent = parent_name and Genre.objects.get(name=parent_name)
             node.save()
-        self.assertValidTree()
-        node = Genre.objects.get(name=name)
-        for descendant in node.get_descendants():
-            self.assertEqual(descendant.tree_id, node.tree_id)
-        return node
+        self.assertValidTrees()
+        return Genre.objects.get(name=name)
 
     def test_move_subtree_to_other_tree(self):
         a1 = self.move("a1", "b")
@@ -1363,7 +1380,7 @@ class DelayedUpdatesSubtreeMoveTestCase(TreeTestCase):
         with Genre.objects.delay_mptt_updates():
             a1 = Genre.objects.get(name="a1")
             Genre.objects.move_node(a1, Genre.objects.get(name="a"), "left")
-        self.assertValidTree()
+        self.assertValidTrees()
         self.assertEqual(
             [n.name for n in Genre.objects.root_nodes()], ["a1", "a", "b", "c"]
         )
@@ -1391,7 +1408,7 @@ class TrackTreeInsertionsTestCase(TreeTestCase):
             self.assertEqual(self.tracked(), {1, 5})
 
 
-class OrderedInsertionSortingTestCase(TestCase):
+class OrderedInsertionSortingTestCase(TreeTestCase):
     def test_insert_unordered_stuff(self):
         root = OrderedInsertion.objects.create(name="")
 
@@ -2403,7 +2420,7 @@ class TestDebugInfo(TreeTestCase):
         self.assertIn("El niño", output)
 
 
-class MPTTModelAdminFormfieldTestCase(TestCase):
+class MPTTModelAdminFormfieldTestCase(TreeTestCase):
     def test_foreign_key_required(self):
         model_admin = MPTTModelAdmin(Item, AdminSite())
         category_pk = Item._meta.get_field("category_pk")  # null=True, blank=False
@@ -3039,7 +3056,7 @@ class CacheChildrenTestCase(TreeTestCase):
 @unittest.skipUnless(
     mock_signal_receiver, "Signals tests require mock_django installed"
 )
-class Signals(TestCase):
+class Signals(TreeTestCase):
     fixtures = ["categories.json"]
 
     def setUp(self):
@@ -3367,7 +3384,7 @@ class CategoryAdmin(ModelAdmin):
     ordering = ("id",)
 
 
-class ListFiltersTests(TestCase):
+class ListFiltersTests(TreeTestCase):
     def setUp(self):
         self.user = User.objects.create_superuser("admin", "test@example.com", "p")
         self.request_factory = RequestFactory()
@@ -3928,7 +3945,7 @@ class ModelMetaIndexes(TreeTestCase):
             self.assertIn(("abc", "def"), self.index_fields(SomeModel))
 
 
-class BulkLoadTests(TestCase):
+class BulkLoadTests(TreeTestCase):
     fixtures = ["categories.json"]
 
     def setUp(self):
@@ -4031,7 +4048,7 @@ class BulkLoadTests(TestCase):
                 )
 
 
-class ModelMetaTests(TestCase):
+class ModelMetaTests(TreeTestCase):
     def test_get_user_field_names_with_not_concrete_fields(self):
         """Make sure _get_user_field_names only returns concrete fields"""
         instance = NotConcreteFieldModel()
@@ -4039,7 +4056,7 @@ class ModelMetaTests(TestCase):
         self.assertEqual(field_names, ["parent"])
 
 
-class BakeryTest(TestCase):
+class BakeryTest(TreeTestCase):
     @override_settings(MPTT_ALLOW_TESTING_GENERATORS=True)
     def test_create_by_bakery(self):
         book = baker.make("Book")
@@ -4055,7 +4072,7 @@ class BakeryTest(TestCase):
             self.assertQuerySetEqual(book.get_descendants(), [])
 
 
-class FormTests(TestCase):
+class FormTests(TreeTestCase):
     def test_get_level_indicator(self):
         queryset = Category.objects.all()
         field = TreeNodeMultipleChoiceField(queryset=queryset)
@@ -4188,7 +4205,7 @@ class CustomTreeAttrNamesTests(TreeTestCase):
             self.assertIn("1,0,,1,1,2", out.getvalue())
 
 
-class MultiDatabaseTests(TestCase):
+class MultiDatabaseTests(TreeTestCase):
     databases = {"default", "secondary"}
 
     def test_save_using_non_default_db(self):
@@ -4553,17 +4570,12 @@ class StaleInstanceMoveTests(TreeTestCase):
     def get(self, name):
         return Genre.objects.get(name=name)
 
-    def assertTreeConsistent(self):
-        before = get_tree_details(Genre.objects.all())
-        Genre.objects.rebuild()
-        self.assertTreeEqual(before, Genre.objects.all())
-
     def test_stale_node(self):
         # Moving all children of x to cat1 using instances loaded up front
         children = list(self.get("x").get_children())
         for child in children:
             child.move_to(self.get("cat1"), "last-child")
-        self.assertTreeConsistent()
+        self.assertValidTrees()
         self.assertEqual(
             [node.name for node in self.get("cat1").get_children()],
             ["x", "y", "a", "b", "c"],
@@ -4574,21 +4586,21 @@ class StaleInstanceMoveTests(TreeTestCase):
         # Shifts y's lft/rght in the database
         Genre.objects.create(name="z", parent=self.get("x"))
         self.get("c").move_to(target, "last-child")
-        self.assertTreeConsistent()
+        self.assertValidTrees()
         self.assertEqual(self.get("c").parent, self.get("y"))
 
     def test_stale_parent(self):
         a = self.get("a")
         self.get("a").move_to(self.get("y"), "last-child")
         a.move_to(self.get("root"), "last-child")
-        self.assertTreeConsistent()
+        self.assertValidTrees()
         self.assertEqual(self.get("a").parent, self.get("root"))
 
     def test_stale_root_node(self):
         other = Genre.objects.create(name="other")
         self.get("other").move_to(self.get("y"), "last-child")
         other.move_to(self.get("x"), "first-child")
-        self.assertTreeConsistent()
+        self.assertValidTrees()
         self.assertEqual(self.get("other").parent, self.get("x"))
 
 
@@ -4647,6 +4659,7 @@ class CheckTreeTests(TreeTestCase):
     """
 
     fixtures = ["genres.json"]
+    check_trees = False
 
     def corrupt(self, pk, **fields):
         Genre.objects.filter(pk=pk).update(**fields)

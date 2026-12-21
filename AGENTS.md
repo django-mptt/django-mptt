@@ -78,6 +78,11 @@ tox -e e2e
 
 Run them after any change to `mptt/static/mptt/draggable-admin.js`.
 
+All test classes in `tests/myapp/tests.py` derive from `TreeTestCase`, whose
+`tearDown()` runs `check_tree()` on every tree model and database: each test
+must leave valid trees behind. Classes that break trees on purpose set
+`check_trees = False`.
+
 The suite uses an in-memory SQLite database (`--keepdb` is set). A second
 in-memory SQLite database (`secondary`) is configured for multi-DB tests.
 
