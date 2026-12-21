@@ -34,32 +34,24 @@ __all__ = (
 
 
 class _classproperty:
-    def __init__(self, getter, setter=None):
-        self.fget = getter
-        self.fset = setter
+    """
+    A read-only property whose getter gets the class, so it works on the
+    class and on instances alike.
 
-    def __get__(self, cls, owner):
+    ``__set__`` makes it a data descriptor: assigning on an instance raises
+    instead of creating an instance attribute that would shadow the getter.
+    Assigning on the class replaces the descriptor, a descriptor can't
+    prevent that; the flags have their own setter classmethods.
+    """
+
+    def __init__(self, getter):
+        self.fget = getter
+
+    def __get__(self, instance, owner):
         return self.fget(owner)
 
-    def __set__(self, cls, owner, value):
-        if not self.fset:
-            raise AttributeError("This classproperty is read only")
-        self.fset(owner, value)
-
-
-class classpropertytype(property):
-    def __init__(self, name, bases=(), members=None):
-        if members is None:
-            members = {}
-        super().__init__(
-            members.get("__get__"),
-            members.get("__set__"),
-            members.get("__delete__"),
-            members.get("__doc__"),
-        )
-
-
-classproperty = classpropertytype("classproperty")
+    def __set__(self, instance, value):
+        raise AttributeError("This classproperty is read only")
 
 
 class MPTTOptions:
@@ -485,8 +477,8 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             cls._mptt_tracking_base._threadlocal, "mptt_updates_enabled", True
         )
 
-    # ideally this'd be part of the _mptt_updates_enabled classproperty, but it seems
-    # that settable classproperties are very, very hard to do! suggestions please :)
+    # A setter on the class can't be a descriptor (only a metaclass could
+    # intercept class attribute assignment), hence a classmethod.
     @classmethod
     def _set_mptt_updates_enabled(cls, value):
         assert cls is cls._mptt_tracking_base, (

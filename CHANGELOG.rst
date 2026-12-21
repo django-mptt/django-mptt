@@ -83,6 +83,9 @@ Next version
   ``update_fields`` (a later save still moves it), and skips the save for an
   empty ``update_fields`` like Django's ``Model.save()``, which also no
   longer sends ``pre_save``/``post_save`` (#878).
+- ``mptt.models.classproperty`` and ``mptt.models.classpropertytype`` are
+  removed. They were unused, and unusable: using ``classproperty`` as a
+  decorator raised ``TypeError: 'classpropertytype' object is not callable``.
 
 0.25 (2026-12-20)
 =================

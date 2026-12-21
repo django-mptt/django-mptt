@@ -948,6 +948,18 @@ class DisabledUpdatesTestCase(TreeTestCase):
         self.assertTrue(ConcreteModel._mptt_updates_enabled)
         self.assertTrue(SingleProxyModel._mptt_updates_enabled)
 
+    def test_flags_read_only_on_instances(self):
+        # The flags read thread state on the tracking base class. Assigning
+        # them on an instance must fail instead of shadowing that state.
+        node = ConcreteModel.objects.get(name="a")
+        for flag in ("_mptt_updates_enabled", "_mptt_is_tracking"):
+            with self.subTest(flag=flag), self.assertRaises(AttributeError):
+                setattr(node, flag, False)
+        self.assertTrue(node._mptt_updates_enabled)
+        self.assertFalse(node._mptt_is_tracking)
+        with ConcreteModel.objects.delay_mptt_updates():
+            self.assertTrue(node._mptt_is_tracking)
+
     def test_double_proxy(self):
         self.assertTrue(ConcreteModel._mptt_updates_enabled)
         self.assertTrue(DoubleProxyModel._mptt_updates_enabled)
