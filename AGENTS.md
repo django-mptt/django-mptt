@@ -282,6 +282,12 @@ models, deliberately: projects rely on it to hide nodes.
   saves afterwards, when `save()` no longer sees a change, so `_move_node()`
   sets `_mptt_parent_moved` to have the parent written. This is the minimum
   for integrity with outdated instances; the worst case is a lost update.
+- **`_classproperty`** — Read-only, class-level property for the per-thread
+  flags `_mptt_updates_enabled` / `_mptt_is_tracking`. Keep its `__set__`:
+  it makes it a data descriptor, so assigning on an instance raises instead
+  of shadowing the thread state (it used to raise `TypeError` from a wrong
+  signature). The public `classproperty` / `classpropertytype` next to it
+  were never usable and are removed.
 
 ## Stale instances, #257 / #568 / #483 (fixed after 0.19)
 

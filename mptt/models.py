@@ -34,32 +34,24 @@ __all__ = (
 
 
 class _classproperty:
-    def __init__(self, getter, setter=None):
-        self.fget = getter
-        self.fset = setter
+    """
+    A read-only property whose getter gets the class, so it works on the
+    class and on instances alike.
 
-    def __get__(self, cls, owner):
+    ``__set__`` makes it a data descriptor: assigning on an instance raises
+    instead of creating an instance attribute that would shadow the getter.
+    Assigning on the class replaces the descriptor, a descriptor can't
+    prevent that; the flags have their own setter classmethods.
+    """
+
+    def __init__(self, getter):
+        self.fget = getter
+
+    def __get__(self, instance, owner):
         return self.fget(owner)
 
-    def __set__(self, cls, owner, value):
-        if not self.fset:
-            raise AttributeError("This classproperty is read only")
-        self.fset(owner, value)
-
-
-class classpropertytype(property):
-    def __init__(self, name, bases=(), members=None):
-        if members is None:
-            members = {}
-        super().__init__(
-            members.get("__get__"),
-            members.get("__set__"),
-            members.get("__delete__"),
-            members.get("__doc__"),
-        )
-
-
-classproperty = classpropertytype("classproperty")
+    def __set__(self, instance, value):
+        raise AttributeError("This classproperty is read only")
 
 
 class MPTTOptions:
@@ -186,10 +178,6 @@ class MPTTOptions:
         """
         fields = []
         filters = []
-        fields__append = fields.append
-        filters__append = filters.append
-        and_ = operator.and_
-        or_ = operator.or_
         for field_name in order_insertion_by:
             if field_name[0] == "-":
                 field_name = field_name[1:]
@@ -211,9 +199,9 @@ class MPTTOptions:
                 q = Q(**{field_name + filter_suffix: value})
                 equal = Q(**{field_name: value})
 
-            filters__append(reduce(and_, [*fields, q]))
-            fields__append(equal)
-        return reduce(or_, filters)
+            filters.append(reduce(operator.and_, [*fields, q]))
+            fields.append(equal)
+        return reduce(operator.or_, filters)
 
     def get_ordered_insertion_target(self, node, parent):
         """
@@ -257,6 +245,14 @@ class MPTTOptions:
         return right_sibling
 
 
+def _defining_mptt_model():
+    """
+    Whether ``MPTTModel`` itself is being created right now: the metaclass
+    runs for it before the module-level name exists.
+    """
+    return "MPTTModel" not in globals()
+
+
 class MPTTModelBase(ModelBase):
     """
     Metaclass for MPTT models
@@ -268,11 +264,7 @@ class MPTTModelBase(ModelBase):
          - adds the MPTT fields to the class
          - adds a TreeManager to the model
         """
-        is_MPTTModel = False
-        try:
-            MPTTModel
-        except NameError:
-            is_MPTTModel = True
+        is_MPTTModel = _defining_mptt_model()
 
         MPTTMeta = class_dict.pop("MPTTMeta", None)
         if not MPTTMeta:
@@ -331,15 +323,9 @@ class MPTTModelBase(ModelBase):
 
         abstract = getattr(cls._meta, "abstract", False)
 
-        try:
-            MPTTModel
-        except NameError:
-            # We're defining the base class right now, so don't do anything
-            # We only want to add this stuff to the subclasses.
-            # (Otherwise if field names are customized, we'll end up adding two
-            # copies)
-            pass
-        else:
+        # Nothing to do for MPTTModel itself, only for subclasses (otherwise
+        # customized field names would be added twice).
+        if not _defining_mptt_model():
             if not issubclass(cls, MPTTModel):
                 bases = list(cls.__bases__)
 
@@ -491,8 +477,8 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             cls._mptt_tracking_base._threadlocal, "mptt_updates_enabled", True
         )
 
-    # ideally this'd be part of the _mptt_updates_enabled classproperty, but it seems
-    # that settable classproperties are very, very hard to do! suggestions please :)
+    # A setter on the class can't be a descriptor (only a metaclass could
+    # intercept class attribute assignment), hence a classmethod.
     @classmethod
     def _set_mptt_updates_enabled(cls, value):
         assert cls is cls._mptt_tracking_base, (
@@ -1385,19 +1371,6 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             raise type(self).DoesNotExist(
                 f"{type(self)._meta.object_name} matching query does not exist."
             )
-
-    def _mptt_refresh(self, using=None):
-        if not self.pk:
-            return
-        manager = type(self)._tree_manager._unfiltered()
-        opts = self._mptt_meta
-        values = (
-            manager.using(using or self._state.db)
-            .filter(pk=self.pk)
-            .values(*opts.tree_fields)[0]
-        )
-        for k, v in values.items():
-            setattr(self, k, v)
 
 
 def _check_no_testing_generators(self):
