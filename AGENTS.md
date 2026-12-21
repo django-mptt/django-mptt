@@ -282,6 +282,16 @@ models, deliberately: projects rely on it to hide nodes.
   saves afterwards, when `save()` no longer sees a change, so `_move_node()`
   sets `_mptt_parent_moved` to have the parent written. This is the minimum
   for integrity with outdated instances; the worst case is a lost update.
+- **`drilldown_tree_for_node` with an unknown model** — `apps.get_model()`
+  raises `LookupError`, never returns `None`, so the `TemplateSyntaxError`
+  check was dead; a malformed `app.Model.field` spec raised `ValueError`.
+  Both now raise `TemplateSyntaxError`, like `full_tree_for_model`.
+- **Saving a deleted instance** — Django's `delete()` sets `pk` to `None`
+  but leaves `_state.adding` `False`, and the tree fields stay on the
+  instance, so `_is_saved()` called it saved and `save()` took the update
+  path (`ValueError`). `_is_saved()` now treats `pk is None` as unsaved; the
+  #856 code replaces the outdated tree fields. Covers the old copy idiom
+  (`pk = None` without `_state.adding = True`) too.
 - **`_classproperty`** — Read-only, class-level property for the per-thread
   flags `_mptt_updates_enabled` / `_mptt_is_tracking`. Keep its `__set__`:
   it makes it a data descriptor, so assigning on an instance raises instead

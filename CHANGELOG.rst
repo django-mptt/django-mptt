@@ -83,6 +83,14 @@ Next version
   ``update_fields`` (a later save still moves it), and skips the save for an
   empty ``update_fields`` like Django's ``Model.save()``, which also no
   longer sends ``pre_save``/``post_save`` (#878).
+- ``{% drilldown_tree_for_node %}`` raised ``LookupError`` for an unknown model
+  in ``count app_label.Model.field`` and ``ValueError`` for a spec without
+  exactly two dots, instead of ``TemplateSyntaxError``. Its check for an
+  unknown model was dead code: ``apps.get_model()`` never returns ``None``.
+- ``MPTTModel.save()`` of a deleted instance, or of a copy made by only
+  setting ``pk = None``, raised ``ValueError: Cannot force an update in
+  save() with no primary key``. Like in plain Django, such an instance is
+  now inserted as a new node.
 - ``mptt.models.classproperty`` and ``mptt.models.classpropertytype`` are
   removed. They were unused, and unusable: using ``classproperty`` as a
   decorator raised ``TypeError: 'classpropertytype' object is not callable``.
