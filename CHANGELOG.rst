@@ -13,6 +13,9 @@ Next version
   ``get_next_sibling()``. They now order by tree if the queryset isn't
   ordered at all; an ordering set by the manager or ``Meta.ordering`` is
   kept.
+- ``TreeManager.check_tree()`` checks the stored MPTT fields against the
+  parent links without changing anything and returns one message per broken
+  tree. The docs show how to run it as a Django system check.
 
 0.25 (2026-12-20)
 =================

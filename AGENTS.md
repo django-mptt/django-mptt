@@ -202,6 +202,15 @@ models, deliberately: projects rely on it to hide nodes.
   `queryset.ordered` is false: a manager or `Meta.ordering` that sorts
   deliberately (e.g. by name) wins. Always forcing tree order would break
   those projects.
+- **`TreeManager.check_tree()`** — Read-only self-test, `rebuild()`'s
+  counterpart. One query ordered by `tree_id, lft`; per tree, a recursive
+  walk in stored left order compares each row's parent link, lft, level and
+  rght with what its position demands. Parent links are only compared,
+  never followed, so cycles or dangling links can't make it loop or skip
+  rows. Reports only the first problem per tree (the rest is off anyway).
+  Each tree is fetched into a list before recursing, so hitting the
+  recursion limit (reported as "too deep") never happens inside the DB
+  cursor. Done in Python, not SQL: readable, one query, exact messages.
 
 ## Stale instances, #257 / #568 / #483 (fixed after 0.19)
 

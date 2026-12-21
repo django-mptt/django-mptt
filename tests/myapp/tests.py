@@ -45,6 +45,8 @@ from myapp.models import (
     Genre,
     Item,
     MultipleManagerModel,
+    MultiTableInheritanceA1,
+    MultiTableInheritanceA2,
     Node,
     NotConcreteFieldModel,
     NullableDescOrderedInsertionModel,
@@ -4630,3 +4632,143 @@ class RefreshKeepsUnsavedChangesTestCase(TreeTestCase):
         self.assertEqual(Genre.objects.get(pk=child.pk).name, "renamed")
         self.assertEqual(Genre.objects.get(pk=child.pk).parent, self.b)
         self.assertMovedTree()
+
+
+class CheckTreeTests(TreeTestCase):
+    """
+    ``check_tree()`` reports the first problem of every broken tree. The
+    trees are broken with ``update()``, which bypasses MPTT.
+    """
+
+    fixtures = ["genres.json"]
+
+    def corrupt(self, pk, **fields):
+        Genre.objects.filter(pk=pk).update(**fields)
+
+    def test_valid_trees(self):
+        with self.assertNumQueries(1):
+            self.assertEqual(Genre.objects.check_tree(), [])
+        self.assertEqual(Genre.objects.check_tree(tree_id=2), [])
+
+    def test_wrong_right(self):
+        self.corrupt(4, rght=7)  # 3D Platformer
+        self.assertEqual(
+            Genre.objects.check_tree(), ["tree 1: node 4: rght 7, expected 6"]
+        )
+
+    def test_child_beyond_parent(self):
+        self.corrupt(2, rght=11)  # Platformer reaches into Shootemup
+        self.assertEqual(
+            Genre.objects.check_tree(), ["tree 1: node 6: parent 1, expected 2"]
+        )
+
+    def test_wrong_level(self):
+        self.corrupt(7, level=1)
+        self.assertEqual(
+            Genre.objects.check_tree(), ["tree 1: node 7: level 1, expected 2"]
+        )
+
+    def test_wrong_parent(self):
+        self.corrupt(7, parent=2)  # positioned below Shootemup (6)
+        self.assertEqual(
+            Genre.objects.check_tree(), ["tree 1: node 7: parent 2, expected 6"]
+        )
+
+    def test_dangling_parent(self):
+        self.corrupt(7, parent_id=999)
+        self.assertEqual(
+            Genre.objects.check_tree(), ["tree 1: node 7: parent 999, expected 6"]
+        )
+        # Restore it, the test teardown checks foreign keys.
+        self.corrupt(7, parent_id=6)
+
+    def test_cycle(self):
+        self.corrupt(2, parent=3)  # 3's parent is 2
+        self.assertEqual(
+            Genre.objects.check_tree(), ["tree 1: node 2: parent 3, expected 1"]
+        )
+
+    def test_tree_without_root(self):
+        self.corrupt(9, tree_id=3)  # the root of tree 2 moves away alone
+        self.assertEqual(
+            Genre.objects.check_tree(),
+            [
+                "tree 2: node 10: parent 9, expected None",
+                "tree 3: node 9: rght 6, expected 2",
+            ],
+        )
+
+    def test_second_root(self):
+        self.corrupt(9, rght=4)
+        self.corrupt(11, parent=None, lft=5, rght=6, level=0)
+        self.assertEqual(Genre.objects.check_tree(), ["tree 2: node 11: second root"])
+
+    def test_root_inside_tree(self):
+        self.corrupt(11, parent=None, level=0)
+        self.assertEqual(
+            Genre.objects.check_tree(), ["tree 2: node 11: parent None, expected 9"]
+        )
+
+    def test_tree_id(self):
+        self.corrupt(11, level=2)
+        self.assertEqual(Genre.objects.check_tree(tree_id=1), [])
+        self.assertEqual(
+            Genre.objects.check_tree(tree_id=2),
+            ["tree 2: node 11: level 2, expected 1"],
+        )
+
+    def test_too_deep(self):
+        depth = 200
+        Genre.objects.bulk_create(
+            Genre(
+                pk=100 + i,
+                name=f"deep {i}",
+                parent_id=100 + i - 1 if i else None,
+                tree_id=3,
+                lft=i + 1,
+                rght=2 * depth - i,
+                level=i,
+            )
+            for i in range(depth)
+        )
+        self.assertEqual(Genre.objects.check_tree(), [])
+
+        frames, frame = 0, sys._getframe()
+        while frame:
+            frames, frame = frames + 1, frame.f_back
+        limit = sys.getrecursionlimit()
+        # Room for fetching the rows, but not for 200 levels of recursion.
+        sys.setrecursionlimit(frames + depth // 2)
+        try:
+            problems = Genre.objects.check_tree()
+        finally:
+            sys.setrecursionlimit(limit)
+        self.assertEqual(problems, ["tree 3: too deep to check"])
+
+    def test_hidden_nodes(self):
+        root = FilteredDefaultManagerModel.objects.create(name="root")
+        hidden = FilteredDefaultManagerModel.objects.create(
+            name="hidden", parent=root, visible=False
+        )
+        FilteredDefaultManagerModel.all_objects.filter(pk=hidden.pk).update(level=3)
+        self.assertEqual(
+            FilteredDefaultManagerModel.objects.check_tree(),
+            [f"tree 1: node {hidden.pk}: level 3, expected 1"],
+        )
+
+    def test_custom_field_names(self):
+        root = Node.objects.create()
+        child = Node.objects.create(parent=root)
+        Node.objects.filter(pk=child.pk).update(zis=5)
+        self.assertEqual(
+            Node.objects.check_tree(), [f"tree 1: node {child.pk}: zis 5, expected 3"]
+        )
+
+    def test_multi_table_inheritance(self):
+        root = MultiTableInheritanceA2.objects.create(name="root")
+        child = MultiTableInheritanceA2.objects.create(name="child", parent=root)
+        MultiTableInheritanceA1.objects.filter(pk=child.pk).update(level=0)
+        self.assertEqual(
+            MultiTableInheritanceA2.objects.check_tree(),
+            [f"tree 1: node {child.pk}: level 0, expected 1"],
+        )
