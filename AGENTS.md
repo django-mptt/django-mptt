@@ -254,8 +254,24 @@ models, deliberately: projects rely on it to hide nodes.
     `_mptt_cached_fields` (or `_mptt_insert_prepared`) and corrupts the
     tree. Only with a transaction: after a committed `INSERT` (raising
     `post_save` without one) restoring `pk` would insert a duplicate.
-  - Open: tree SQL follows `_state.db`, Django's row writes follow
-    `router.db_for_write()`; read-replica routers split them (#875).
+  - The write database for read-replica routers: see #875 below.
+- **Tree writes on the read replica (#875)** — Tree SQL and its reads
+  followed `_state.db` (the database an instance was loaded from), Django's
+  row writes `router.db_for_write()`. Instead of auditing every read,
+  `_mptt_use_write_db()` binds the instance to the write database at the
+  start of each write (`save()`, `delete()`, `insert_at()`; unbound managers
+  in `move_node()`/`insert_node()`), so everything that follows `_state.db`
+  goes there. Not undone afterwards (Django's `save()` does the same).
+  Without routers it's `_state.db`, so #685 is unchanged. Other instances
+  (target, parent) are not rebound; their reloads go through the manager's
+  database (`using=self.db`). `insert_at()` only binds unbound instances,
+  otherwise it would override `save(using=...)` from inside `save()`.
+  `ReadReplicaWriteTests` asserts no query at all hits the replica during a
+  write; it needs `allow_relation()` in the test router. Not covered:
+  manager-level writes without an instance (`rebuild()`, end of
+  `delay_mptt_updates()`), and a parent Django loads lazily (only
+  `parent_id` set) is still read from the replica, harmless since its tree
+  fields are reloaded before use.
 
 ## Stale instances, #257 / #568 / #483 (fixed after 0.19)
 

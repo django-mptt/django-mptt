@@ -8,7 +8,7 @@ import threading
 from functools import reduce, wraps
 
 from django.conf import settings
-from django.db import models, transaction
+from django.db import models, router, transaction
 from django.db.backends.utils import truncate_name
 from django.db.models.base import ModelBase
 from django.db.models.query import Q
@@ -464,6 +464,21 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             return self._tree_manager.db_manager(self._state.db)
         return self._tree_manager
 
+    def _mptt_use_write_db(self, using=None):
+        """
+        Binds this instance to the database a tree write goes to: ``using``
+        if given, else the one Django's ``save()`` / ``delete()`` would
+        pick. Called at the start of every tree write, so that the tree SQL
+        and the reads it depends on follow ``_state.db`` to that database,
+        not to a read replica the instance was loaded from (#875). Without
+        routers this is ``_state.db`` itself (#685).
+
+        Not undone afterwards: Django's ``save()`` leaves the instance bound
+        to the database it wrote to as well, and reading from the write
+        database is never wrong.
+        """
+        self._state.db = using or router.db_for_write(type(self), instance=self)
+
     def _mpttfield(self, fieldname):
         translated_fieldname = getattr(self._mptt_meta, fieldname + "_attr")
         return getattr(self, translated_fieldname)
@@ -802,6 +817,10 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         Convenience method for calling ``TreeManager.insert_node`` with this
         model instance.
         """
+        if self._state.db is None:
+            # A new instance. One that is bound already keeps its database:
+            # save() binds it before calling this, respecting save(using=...).
+            self._mptt_use_write_db()
         _tm = self._db_tree_manager
         _tm.insert_node(
             self,
@@ -956,12 +975,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         tree option set, the node will be inserted or moved to the
         appropriate position to maintain ordering by the specified field.
         """
-        using = kwargs.get("using")
-        if using is not None:
-            # Set _state.db early so that router-based DB selection
-            # (e.g. in get_ordered_insertion_target) routes to the right
-            # database, not the default.
-            self._state.db = using
+        self._mptt_use_write_db(kwargs.get("using"))
 
         do_updates = self.__class__._mptt_updates_enabled
         track_updates = self.__class__._mptt_is_tracking
@@ -996,7 +1010,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         force_insert = kwargs.get("force_insert", False)
         deferred_fields = self.get_deferred_fields()
         existing = force_update or (
-            not force_insert and self._is_saved(using=kwargs.get("using"))
+            not force_insert and self._is_saved(using=self._state.db)
         )
         if existing:
             change = self._mptt_position_change(parent_id, deferred_fields)
@@ -1262,6 +1276,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         be passed directly to the django's ``Model.delete``.
 
         ``delete`` will not return anything."""
+        self._mptt_use_write_db(kwargs.get("using", args[0] if args else None))
         try:
             # We have to make sure we use database's mptt values, since they
             # could have changed between the moment the instance was retrieved and
@@ -1287,7 +1302,8 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         # consistent tree, but roll it back if Django refuses the delete
         # (PROTECT, RESTRICT) or anything else fails.
         # The write database: _tm.db would be the read database for an
-        # instance not bound to a database (#874).
+        # instance not bound to a database (#874), if _mptt_use_write_db()
+        # hadn't bound it.
         with transaction.atomic(using=_tm._get_connection().alias):
             _tm._close_gap(tree_width, target_right, tree_id)
             result = super().delete(*args, **kwargs)
@@ -1299,7 +1315,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
 
     delete.alters_data = True
 
-    def _mptt_refresh_fields(self, fields, *others):
+    def _mptt_refresh_fields(self, fields, *others, using=None):
         """
         Load the given fields of this node, and of the saved nodes in
         ``others``, from the database in one query. Unlike
@@ -1307,7 +1323,8 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         ``__init__`` or a ``post_init`` handler reading another (deferred)
         field there would make ``refresh_from_db()`` copy that field's
         database value over unsaved changes, too. Queries the tree model, so
-        that MTI nodes of another subclass are found too.
+        that MTI nodes of another subclass are found too. Queries ``using``,
+        by default this node's database.
         """
         attnames = [self._meta.get_field(field).attname for field in fields]
         nodes = {self.pk: self}
@@ -1315,7 +1332,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             if other is not None and other.pk is not None:
                 nodes.setdefault(other.pk, other)
         rows = (
-            self._tree_manager.tree_model._base_manager.using(self._state.db)
+            self._tree_manager.tree_model._base_manager.using(using or self._state.db)
             .filter(pk__in=nodes)
             .values("pk", *attnames)
         )
@@ -1330,13 +1347,13 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                 f"{type(self)._meta.object_name} matching query does not exist."
             )
 
-    def _mptt_refresh(self):
+    def _mptt_refresh(self, using=None):
         if not self.pk:
             return
         manager = type(self)._tree_manager._unfiltered()
         opts = self._mptt_meta
         values = (
-            manager.using(self._state.db)
+            manager.using(using or self._state.db)
             .filter(pk=self.pk)
             .values(*opts.tree_fields)[0]
         )
