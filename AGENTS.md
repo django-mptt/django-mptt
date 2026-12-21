@@ -211,6 +211,12 @@ models, deliberately: projects rely on it to hide nodes.
   Each tree is fetched into a list before recursing, so hitting the
   recursion limit (reported as "too deep") never happens inside the DB
   cursor. Done in Python, not SQL: readable, one query, exact messages.
+- **`build_tree_nodes(target=...)` without the top record's parent** — It
+  computed positions below/next to the target but left the top record's
+  parent link to the caller (the docstring example only shows the
+  children's), so `bulk_create()` produced a parent/position mismatch. Found
+  by the `check_tree()` test teardown. The top record's parent is now set
+  from `target`/`position` unless the data gives one.
 
 ## Stale instances, #257 / #568 / #483 (fixed after 0.19)
 

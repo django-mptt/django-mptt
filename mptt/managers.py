@@ -989,7 +989,9 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
 
         ``target`` and ``position`` work like in ``insert_node()``; with a
         root node as target and ``left`` or ``right`` the records form a new
-        tree next to the target's.
+        tree next to the target's. The top record's parent is set from
+        ``target`` and ``position`` unless ``data`` gives one; the parents of
+        the other records must be in ``data``.
         """
         opts = self.model._mptt_meta
         if target and target.is_root_node() and position in ("left", "right"):
@@ -1039,6 +1041,17 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         treeify(data, cursor=cursor, level=level)
 
         if target:
+            # The positions computed above put the top record below the
+            # target (or next to it); its parent link must say the same, or
+            # the tree is broken after bulk_create().
+            parent_field = self.model._meta.get_field(opts.parent_attr)
+            top = stack[0]
+            if getattr(top, parent_field.attname) is None:
+                if position in ("left", "right"):
+                    parent = getattr(target, parent_field.attname)
+                else:
+                    parent = getattr(target, parent_field.target_field.attname)
+                setattr(top, parent_field.attname, parent)
             self._create_space(2 * len(stack), cursor - 1, tree_id)
 
         return stack

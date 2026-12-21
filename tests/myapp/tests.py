@@ -3977,6 +3977,7 @@ class BulkLoadTests(TestCase):
         records = Category.objects.build_tree_nodes(self.games, target=games)
         Category.objects.bulk_create(records)
         self.assertEqual(len(records), 3)
+        self.assertEqual(records[0].parent_id, games.pk)
         for record in records:
             self.assertEqual(record.tree_id, games.tree_id)
         self.assertEqual((records[0].lft, records[0].rght), (4, 9))
@@ -3992,6 +3993,7 @@ class BulkLoadTests(TestCase):
         )
         Category.objects.bulk_create(records)
         self.assertEqual(len(records), 3)
+        self.assertEqual(records[0].parent_id, games.parent_id)
         for record in records:
             self.assertEqual(record.tree_id, games.tree_id)
         self.assertEqual((records[0].lft, records[0].rght), (3, 8))
@@ -4176,6 +4178,7 @@ class CustomTreeAttrNamesTests(TreeTestCase):
         records = Node.objects.build_tree_nodes({}, target=root)
         Node.objects.bulk_create(records)
         self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].parent_id, root.pk)
         self.assertEqual(records[0].work, root.work)
 
     def test_print_debug_info(self):
