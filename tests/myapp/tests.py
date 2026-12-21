@@ -2379,6 +2379,27 @@ class DrilldownTreeTestCase(TreeTestCase):
                     % arguments
                 )
 
+    def test_invalid_foreign_key(self):
+        # Unknown models and malformed specs are template errors, like in
+        # full_tree_for_model, not LookupError / ValueError.
+        for foreign_key in (
+            "myapp.Nonexistent.genre",
+            "nonexistent.Game.genre",
+            "myapp.Game",
+            "myapp.Game.genre.extra",
+            "myapp.Game.nonexistent",
+        ):
+            template = Template(
+                "{%% load mptt_tags %%}"
+                "{%% drilldown_tree_for_node node as tree count %s in c %%}"
+                % foreign_key
+            )
+            with (
+                self.subTest(foreign_key=foreign_key),
+                self.assertRaises(TemplateSyntaxError),
+            ):
+                template.render(Context({"node": Genre.objects.get(pk=1)}))
+
     def test_drilldown_html(self):
         for idx, genre in enumerate(Genre.objects.all()):
             for i in range(idx):

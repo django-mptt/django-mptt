@@ -57,12 +57,15 @@ class DrilldownTreeForNodeNode(template.Node):
         args = [self.node.resolve(context)]
 
         if self.foreign_key is not None:
-            app_label, model_name, fk_attr = self.foreign_key.split(".")
-            cls = apps.get_model(app_label, model_name)
-            if cls is None:
+            try:
+                app_label, model_name, fk_attr = self.foreign_key.split(".")
+                cls = apps.get_model(app_label, model_name)
+            except (LookupError, ValueError):
+                # get_model() raises LookupError for unknown models, it never
+                # returns None; ValueError: not app_label.Model.field.
                 raise template.TemplateSyntaxError(
                     _("drilldown_tree_for_node tag was given an invalid model: %s")
-                    % f"{app_label}.{model_name}"
+                    % self.foreign_key
                 )
             try:
                 cls._meta.get_field(fk_attr)

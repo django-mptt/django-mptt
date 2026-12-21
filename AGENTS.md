@@ -282,6 +282,10 @@ models, deliberately: projects rely on it to hide nodes.
   saves afterwards, when `save()` no longer sees a change, so `_move_node()`
   sets `_mptt_parent_moved` to have the parent written. This is the minimum
   for integrity with outdated instances; the worst case is a lost update.
+- **`drilldown_tree_for_node` with an unknown model** — `apps.get_model()`
+  raises `LookupError`, never returns `None`, so the `TemplateSyntaxError`
+  check was dead; a malformed `app.Model.field` spec raised `ValueError`.
+  Both now raise `TemplateSyntaxError`, like `full_tree_for_model`.
 
 ## Stale instances, #257 / #568 / #483 (fixed after 0.19)
 

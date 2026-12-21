@@ -83,6 +83,10 @@ Next version
   ``update_fields`` (a later save still moves it), and skips the save for an
   empty ``update_fields`` like Django's ``Model.save()``, which also no
   longer sends ``pre_save``/``post_save`` (#878).
+- ``{% drilldown_tree_for_node %}`` raised ``LookupError`` for an unknown model
+  in ``count app_label.Model.field`` and ``ValueError`` for a spec without
+  exactly two dots, instead of ``TemplateSyntaxError``. Its check for an
+  unknown model was dead code: ``apps.get_model()`` never returns ``None``.
 
 0.25 (2026-12-20)
 =================
