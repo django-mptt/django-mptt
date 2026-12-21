@@ -423,16 +423,10 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         return self.model._mptt_meta.level_attr
 
     def _translate_lookups(self, **lookups):
-        new_lookups = {}
-        join_parts = "__".join
-        for k, v in lookups.items():
-            parts = k.split("__")
-            new_parts = []
-            new_parts__append = new_parts.append
-            for part in parts:
-                new_parts__append(getattr(self, part + "_attr", part))
-            new_lookups[join_parts(new_parts)] = v
-        return new_lookups
+        return {
+            "__".join(getattr(self, part + "_attr", part) for part in k.split("__")): v
+            for k, v in lookups.items()
+        }
 
     @delegate_manager
     def _mptt_filter(self, qs=None, **filters):
@@ -630,6 +624,11 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         Sets the tree fields of ``node`` for ``insert_node()`` and makes
         space for it.
         """
+        if target is not None and refresh_target and target.pk:
+            # Ensure mptt values on target are not stale. From this manager's
+            # database, the target may come from a replica.
+            target._mptt_refresh_fields(target._mptt_meta.tree_fields, using=self.db)
+
         if target is None:
             tree_id = self._get_next_tree_id()
             setattr(node, self.left_attr, 1)
@@ -638,11 +637,6 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             setattr(node, self.tree_id_attr, tree_id)
             setattr(node, self.parent_attr, None)
         elif target.is_root_node() and position in ["left", "right"]:
-            if refresh_target:
-                # Ensure mptt values on target are not stale. From this
-                # manager's database, the target may come from a replica.
-                target._mptt_refresh(using=self.db)
-
             target_tree_id = getattr(target, self.tree_id_attr)
             if position == "left":
                 tree_id = target_tree_id
@@ -660,11 +654,6 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         else:
             setattr(node, self.left_attr, 0)
             setattr(node, self.level_attr, 0)
-
-            if refresh_target:
-                # Ensure mptt values on target are not stale. From this
-                # manager's database, the target may come from a replica.
-                target._mptt_refresh(using=self.db)
 
             (
                 space_target,

@@ -1386,19 +1386,6 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                 f"{type(self)._meta.object_name} matching query does not exist."
             )
 
-    def _mptt_refresh(self, using=None):
-        if not self.pk:
-            return
-        manager = type(self)._tree_manager._unfiltered()
-        opts = self._mptt_meta
-        values = (
-            manager.using(using or self._state.db)
-            .filter(pk=self.pk)
-            .values(*opts.tree_fields)[0]
-        )
-        for k, v in values.items():
-            setattr(self, k, v)
-
 
 def _check_no_testing_generators(self):
     """Check that we are not generationg model from model_bakery"""
