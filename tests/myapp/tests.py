@@ -2708,6 +2708,44 @@ class CopyNodeTestCase(TreeTestCase):
             3 - 2 0 1 2""",
         )
 
+    def test_save_after_delete(self):
+        # Like plain Django, a deleted instance (pk None, _state.adding still
+        # False) is inserted again when saved, as a new leaf.
+        root = Genre.objects.create(name="root")
+        a = Genre.objects.create(name="a", parent=root)
+        Genre.objects.create(name="a1", parent=a)
+        Genre.objects.create(name="b", parent=root)
+
+        a = Genre.objects.get(name="a")
+        a.delete()
+        a.save()
+
+        self.assertTreeEqual(
+            Genre.objects.all(),
+            """
+            1 - 1 0 1 6
+            4 1 1 1 2 3
+            5 1 1 1 4 5""",
+        )
+        self.assertEqual(a.pk, 5)
+
+    def test_copy_without_adding(self):
+        # The older copy idiom only sets pk = None.
+        root = Genre.objects.create(name="root")
+        Genre.objects.create(name="a", parent=root)
+        copy = Genre.objects.get(name="a")
+        copy.pk = None
+        copy.name = "copy"
+        copy.save()
+
+        self.assertTreeEqual(
+            Genre.objects.all(),
+            """
+            1 - 1 0 1 6
+            2 1 1 1 2 3
+            3 1 1 1 4 5""",
+        )
+
     def test_copy_ordered_insertion(self):
         root = OrderedInsertion.objects.create(name="root")
         OrderedInsertion.objects.create(name="b", parent=root)

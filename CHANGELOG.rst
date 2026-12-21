@@ -87,6 +87,10 @@ Next version
   in ``count app_label.Model.field`` and ``ValueError`` for a spec without
   exactly two dots, instead of ``TemplateSyntaxError``. Its check for an
   unknown model was dead code: ``apps.get_model()`` never returns ``None``.
+- ``MPTTModel.save()`` of a deleted instance, or of a copy made by only
+  setting ``pk = None``, raised ``ValueError: Cannot force an update in
+  save() with no primary key``. Like in plain Django, such an instance is
+  now inserted as a new node.
 
 0.25 (2026-12-20)
 =================
