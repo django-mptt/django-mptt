@@ -1,4 +1,5 @@
 import contextlib
+import functools
 import io
 import os
 import re
@@ -62,6 +63,7 @@ from myapp.models import (
     NullableMultiOrderModel,
     NullableOrderedInsertionModel,
     OrderedInsertion,
+    ParentToField,
     Person,
     ProtectedGenreRef,
     RestrictedGenreRef,
@@ -1763,6 +1765,48 @@ class OrderedInsertionDelayedUpdatesTestCase(TreeTestCase):
             5 - 3 0 1 2
         """,
         )
+
+
+class RebuildTests(TreeTestCase):
+    def setUp(self):
+        for name in "abc":
+            Genre.objects.create(name=name)
+
+    def test_rebuild_one_tree(self):
+        Genre.objects.filter(name__in="bc").update(rght=9)
+        Genre.objects.rebuild(tree_id=2)
+        self.assertEqual(
+            list(Genre.objects.values_list("name", "tree_id", "rght")),
+            [("a", 1, 2), ("b", 2, 2), ("c", 3, 9)],
+        )
+        Genre.objects.rebuild()
+
+    def test_rebuild_takes_no_other_filters(self):
+        # Used to number the matching trees from 1, whatever other trees had
+        # these ids already.
+        for rebuild in (
+            Genre.objects.rebuild,
+            functools.partial(Genre.objects.partial_rebuild, 1),
+        ):
+            with self.assertRaises(TypeError):
+                rebuild(name="c")
+        self.assertEqual(
+            list(Genre.objects.values_list("name", "tree_id")),
+            [("a", 1), ("b", 2), ("c", 3)],
+        )
+
+    def test_rebuild_one_tree_with_two_roots(self):
+        # Used to give the second root the id of the next tree.
+        Genre.objects.filter(name="b").update(tree_id=1)
+        Genre.objects.filter(name="c").update(tree_id=2)
+        for rebuild in (Genre.objects.rebuild, Genre.objects.partial_rebuild):
+            with self.assertRaisesMessage(RuntimeError, "do a full rebuild"):
+                rebuild(tree_id=1)
+        self.assertEqual(
+            list(Genre.objects.order_by("name").values_list("name", "tree_id")),
+            [("a", 1), ("b", 1), ("c", 2)],
+        )
+        Genre.objects.rebuild()
 
 
 class ManagerTests(TreeTestCase):
@@ -4386,6 +4430,86 @@ class MultiDatabaseTests(TreeTestCase):
         root.refresh_from_db(using="secondary")
         self.assertEqual(root._mpttfield("right"), 2)
 
+    def test_insert_node_with_bound_manager(self):
+        # The position is one in the manager's database, the node has to be
+        # saved there as well.
+        Genre.objects.create(name="default")
+        manager = Genre.objects.db_manager("secondary")
+        root = manager.insert_node(Genre(name="root"), None, save=True)
+        left = manager.insert_node(Genre(name="left"), root, "left", save=True)
+        prepared = manager.insert_node(Genre(name="prepared"), None)
+        prepared.save()
+        for node in (root, left, prepared):
+            self.assertEqual(node._state.db, "secondary")
+        self.assertEqual(
+            [node.name for node in Genre.objects.using("secondary")],
+            ["left", "root", "prepared"],
+        )
+        self.assertEqual([node.name for node in Genre.objects.all()], ["default"])
+
+    def test_move_node_with_bound_manager(self):
+        # Same rows in both databases, the node is from the default one.
+        for db in ("default", "secondary"):
+            for name in "ab":
+                Genre(name=name).save(using=db)
+        a, default_b = Genre.objects.all()
+        b = Genre.objects.using("secondary").get(name="b")
+        manager = Genre.objects.db_manager("secondary")
+
+        # Like in plain Django, the parent must be from the same database.
+        with self.assertRaisesMessage(ValueError, "router prevents this relation"):
+            manager.move_node(a, default_b)
+        self.assertIsNone(Genre.objects.using("secondary").get(name="a").parent)
+
+        manager.move_node(Genre.objects.get(name="a"), b)
+        self.assertEqual(Genre.objects.using("secondary").get(name="a").parent, b)
+        manager.move_node(Genre.objects.get(name="a"), None)
+        self.assertIsNone(Genre.objects.using("secondary").get(name="a").parent)
+        self.assertEqual(Genre.objects.get(name="a").tree_id, 1)
+
+    def test_bound_manager_wins_over_router(self):
+        class DefaultRouter:
+            def db_for_write(self, model, **hints):
+                return "default"
+
+        manager = Genre.objects.db_manager("secondary")
+        with override_settings(DATABASE_ROUTERS=[DefaultRouter()]):
+            node = manager.insert_node(Genre(name="a"), None, save=True)
+            manager.insert_node(Genre(name="b"), None, save=True)
+            manager.move_node(node, None)
+        self.assertEqual(Genre.objects.using("secondary").count(), 2)
+        self.assertEqual(Genre.objects.count(), 0)
+
+    def test_queryset_relatives_on_non_default_db(self):
+        for db in ("default", "secondary"):
+            root = Genre(name=f"{db} root")
+            root.save(using=db)
+            Genre(name=f"{db} child", parent=root).save(using=db)
+        queryset = Genre.objects.using("secondary")
+        roots, children = queryset.filter(level=0), queryset.filter(level=1)
+        for result, names in (
+            (roots.get_descendants(), ["secondary child"]),
+            (children.get_ancestors(), ["secondary root"]),
+            (Genre.objects.get_queryset_descendants(roots), ["secondary child"]),
+            (roots.none().get_descendants(), []),
+        ):
+            self.assertEqual(result.db, "secondary")
+            self.assertEqual([node.name for node in result], names)
+        # A database set on the manager wins.
+        manager = Genre.objects.db_manager("default")
+        self.assertEqual(manager.get_queryset_descendants(roots).db, "default")
+
+    def test_move_node_form_on_non_default_db(self):
+        for name in "ab":
+            Genre(name=name).save(using="secondary")
+        a, b = Genre.objects.using("secondary")
+        form = MoveNodeForm(a, {"target": b.pk, "position": "first-child"})
+        self.assertEqual(list(form.fields["target"].queryset), [b])
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        a.refresh_from_db()
+        self.assertEqual(a.parent, b)
+
     def test_move_to_on_non_default_db(self):
         def tree(using):
             return [
@@ -6105,3 +6229,67 @@ class ParentWrittenWithOrderedMoveTests(TreeTestCase):
         with OrderedInsertion.objects.delay_mptt_updates():
             self.move_and_save_name()
         self.assertXBelowB()
+
+
+class ParentToFieldTests(TreeTestCase):
+    """
+    The parent foreign key may refer to another unique field than the primary
+    key; its raw values must not be mixed up with primary keys.
+    """
+
+    def setUp(self):
+        self.create("a")
+        self.create("a1", "a")
+        self.create("a2", "a")
+        self.create("a11", "a1")
+        self.create("b")
+        self.create("b1", "b")
+
+    def create(self, name, parent=None):
+        ParentToField.objects.create(name=name, parent=parent and self.get(parent))
+
+    def get(self, name):
+        return ParentToField.objects.get(name=name)
+
+    def assertChildren(self, name, children):
+        self.assertEqual([n.name for n in self.get(name).get_children()], children)
+        self.assertEqual(ParentToField.objects.check_tree(), [])
+
+    def test_siblings(self):
+        a1, a2 = self.get("a1"), self.get("a2")
+        self.assertEqual(list(a1.get_siblings()), [a2])
+        self.assertEqual(list(a1.get_siblings(include_self=True)), [a1, a2])
+        self.assertEqual(a1.get_next_sibling(), a2)
+        self.assertEqual(a2.get_previous_sibling(), a1)
+        self.assertIsNone(a2.get_next_sibling())
+
+    def test_move_keeps_position(self):
+        # save() at the end of the move saw a changed parent and moved the
+        # node again, as the last child.
+        for name in ("a", "a2"):  # A root node and a child.
+            with self.subTest(name=name):
+                node = self.get(name)
+                node.move_to(self.get("b"), "first-child")
+                self.assertEqual(node._mptt_cached_fields["parent"], "b")
+                self.assertEqual(self.get("b").get_children()[0], node)
+        self.assertChildren("b", ["a2", "a", "b1"])
+
+        node = self.get("b1")
+        node.move_to(self.get("a2"), "left")
+        self.assertChildren("b", ["b1", "a2", "a"])
+
+    def test_delayed_move_with_descendants(self):
+        with ParentToField.objects.delay_mptt_updates():
+            self.get("a").move_to(self.get("b"), "last-child")
+        self.assertChildren("b", ["b1", "a"])
+        self.assertChildren("a1", ["a11"])
+
+    def test_delayed_move_below_itself(self):
+        for target in ("a1", "a11"):
+            with (
+                self.subTest(target=target),
+                self.assertRaises(InvalidMove),
+                transaction.atomic(),
+                ParentToField.objects.delay_mptt_updates(),
+            ):
+                self.get("a").move_to(self.get(target))

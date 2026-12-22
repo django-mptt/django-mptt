@@ -159,6 +159,12 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         """
         assert self.model is queryset.model
 
+        if self._db is None and queryset._db is not None:
+            # The ranges are only valid in the database they are read from.
+            return self.db_manager(queryset._db)._get_queryset_relatives(
+                queryset, direction, include_self
+            )
+
         opts = queryset.model._mptt_meta
 
         filters = Q()
@@ -593,6 +599,9 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
                 allow_existing_pk=allow_existing_pk,
                 refresh_target=refresh_target,
             )
+        # Also for a later save() by the caller: the position is only valid in
+        # this database.
+        node._mptt_use_write_db(self._db)
         if node.pk and not allow_existing_pk and self.filter(pk=node.pk).exists():
             raise ValueError(_("Cannot insert a node which has already been saved."))
 
@@ -607,8 +616,19 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             ):
                 self._prepare_insert(node, target, position)
             if save:
-                node.save()
+                self._save_node(node)
         return node
+
+    def _save_node(self, node):
+        """
+        Saves ``node`` in this manager's database, where the tree SQL ran.
+        """
+        # The node is bound to it already. ``using`` is only necessary if a
+        # router decides otherwise, and overrides of save() may not take it.
+        if router.db_for_write(type(node), instance=node) == self._db:
+            node.save()
+        else:
+            node.save(using=self._db)
 
     @contextlib.contextmanager
     def _atomic_tree_write(self, node):
@@ -747,7 +767,9 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         seen = {node.pk}  # Broken trees may contain cycles.
         pks = [node.pk]
         while pks:
-            children = self._mptt_filter(parent__in=pks).values_list("pk", flat=True)
+            # parent__pk: the parent link may refer to another field (to_field).
+            children = self._mptt_filter(parent__pk__in=pks)
+            children = children.values_list("pk", flat=True)
             pks = [pk for pk in children if pk not in seen]
             seen.update(pks)
             if pks:
@@ -780,9 +802,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             self.tree_model._mptt_track_tree_modified(tree_id)
         # Without this, save() would see a changed parent and move the node
         # again to the default position.
-        node._mptt_cached_fields[self.parent_attr] = opts.get_raw_field_value(
-            node, self.parent_attr
-        )
+        self._sync_cached_parent(node)
 
     def move_node(self, node, target, position="last-child"):
         """
@@ -813,6 +833,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             # it was loaded from (#875).
             node._mptt_use_write_db()
             return self.db_manager(node._state.db).move_node(node, target, position)
+        node._mptt_use_write_db(self._db)
         # The move calculations use the in-memory tree fields of both nodes.
         # If another move has happened since the instances were loaded these
         # are stale and the raw SQL would corrupt the tree (#257, #568).
@@ -824,7 +845,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         with self._atomic_tree_write(node):
             with self._stored_position(target, position):
                 self._move_node(node, target, position=position)
-            node.save()
+            self._save_node(node)
             if target is not None and not self.tree_model._mptt_is_tracking:
                 # The move shifts the target too (its rght as the new
                 # parent, lft/rght as a sibling). Reload it so the caller's
@@ -855,9 +876,17 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         # a read replica (#875).
         node._mptt_refresh_fields(fields, using=self.db)
         if include_parent:
-            node._mptt_cached_fields[self.parent_attr] = (
-                node._mptt_meta.get_raw_field_value(node, self.parent_attr)
-            )
+            self._sync_cached_parent(node)
+
+    def _sync_cached_parent(self, node):
+        """
+        Makes the parent of ``node`` the one ``save()`` compares with to detect
+        a move. That's the raw value of the parent link, not necessarily the
+        parent's primary key (``to_field``).
+        """
+        node._mptt_cached_fields[self.parent_attr] = (
+            node._mptt_meta.get_raw_field_value(node, self.parent_attr)
+        )
 
     @delegate_manager
     def root_node(self, tree_id):
@@ -916,16 +945,27 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         return children
 
     @unfiltered_manager
-    def rebuild(self, batch_size=1000, **filters) -> None:
+    def rebuild(self, batch_size=1000, tree_id=None) -> None:
         """
-        Rebuilds all trees in the database table using `parent` link.
+        Rebuilds all trees in the database table, or only the tree
+        ``tree_id``, using `parent` link.
         """
+        # No other filters: nodes they leave out would keep their old place,
+        # in a tree or with a tree id which is given to other nodes here.
+        filters = {} if tree_id is None else {"tree_id": tree_id}
         self._find_out_rebuild_fields()
 
         parents = self._get_parents(**filters)
+        if tree_id is None:
+            tree_id = 1
+        elif len(parents) > 1:
+            # The second one would get the id of the next tree.
+            raise RuntimeError(
+                "More than one root node with tree_id %d. That's invalid,"
+                " do a full rebuild." % tree_id
+            )
         children = self._get_children(**filters)
 
-        tree_id = filters.get("tree_id", 1)
         nodes_to_update = []
         for index, parent in enumerate(parents):
             self._rebuild_helper(
@@ -970,22 +1010,14 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         return right + 1
 
     @unfiltered_manager
-    def partial_rebuild(self, tree_id, batch_size=1000, **filters):
+    def partial_rebuild(self, tree_id, batch_size=1000):
         """
         Partially rebuilds a tree i.e. It rebuilds only the tree with given
         ``tree_id`` in database table using ``parent`` link.
         """
-        count = self._mptt_filter(parent=None, tree_id=tree_id, **filters).count()
-
-        if count == 0:
-            return
-        elif count == 1:
-            self.rebuild(batch_size=batch_size, tree_id=tree_id, **filters)
-        else:
-            raise RuntimeError(
-                "More than one root node with tree_id %d. That's invalid,"
-                " do a full rebuild." % tree_id
-            )
+        # The tree may be gone at the end of delay_mptt_updates().
+        if self._mptt_filter(parent=None, tree_id=tree_id).exists():
+            self.rebuild(batch_size=batch_size, tree_id=tree_id)
 
     @unfiltered_manager
     def check_tree(self, tree_id=None) -> list[str]:
@@ -1310,7 +1342,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             new_tree_id,
             None,
         )
-        node._mptt_cached_fields[self.parent_attr] = None
+        self._sync_cached_parent(node)
 
     def _make_sibling_of_root_node(self, node, target, position):
         """
@@ -1478,7 +1510,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             parent,
         )
 
-        node._mptt_cached_fields[self.parent_attr] = parent.pk
+        self._sync_cached_parent(node)
 
     def _move_child_within_tree(self, node, target, position):
         """
@@ -1596,7 +1628,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         setattr(node, self.right_attr, new_right)
         setattr(node, self.level_attr, level - level_change)
         setattr(node, self.parent_attr, parent)
-        node._mptt_cached_fields[self.parent_attr] = parent.pk
+        self._sync_cached_parent(node)
 
     def _move_root_node(self, node, target, position):
         """
@@ -1663,4 +1695,4 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             new_tree_id,
             parent,
         )
-        node._mptt_cached_fields[self.parent_attr] = parent.pk
+        self._sync_cached_parent(node)

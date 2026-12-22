@@ -740,7 +740,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             bound = {"tree_id__gt": tree_id} if after else {"tree_id__lt": tree_id}
             order = opts.tree_id_attr
         else:
-            siblings = {"parent__pk": getattr(self, opts.parent_attr + "_id")}
+            siblings = {"parent": opts.get_raw_field_value(self, opts.parent_attr)}
             bound = (
                 {"left__gt": self._mpttfield("right")}
                 if after
@@ -779,8 +779,9 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         if self.is_root_node():
             queryset = self._db_tree_manager._mptt_filter(parent=None)
         else:
-            parent_id = getattr(self, self._mptt_meta.parent_attr + "_id")
-            queryset = self._db_tree_manager._mptt_filter(parent__pk=parent_id)
+            opts = self._mptt_meta
+            parent_id = opts.get_raw_field_value(self, opts.parent_attr)
+            queryset = self._db_tree_manager._mptt_filter(parent=parent_id)
         if not include_self:
             queryset = queryset.exclude(pk=self.pk)
         return self._db_tree_manager._tree_ordered(queryset)
