@@ -5,6 +5,9 @@ Change log
 Next version
 ============
 
+- ``TreeManager.add_related_count()`` (and ``drilldown_tree_for_node`` with
+  ``count``) raised ``AttributeError`` for related models without an
+  ``objects`` manager. It now uses the related model's default manager.
 - ``MPTTModel.get_children()``, ``get_siblings()``, ``get_descendants()``,
   ``get_family()``, ``get_leafnodes()`` and ``TreeManager.root_nodes()``
   returned nodes in database order instead of tree order when the tree

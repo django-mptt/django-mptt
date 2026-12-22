@@ -50,6 +50,7 @@ from myapp.models import (
     CustomTreeQueryset,
     DoubleProxyModel,
     FilteredDefaultManagerModel,
+    GameReview,
     Genre,
     Item,
     MultipleManagerModel,
@@ -2887,6 +2888,31 @@ class TreeManagerTestCase(TreeTestCase):
             queryset, Item, "category_pk", "item_count", cumulative=False
         ):
             self.assertEqual(c.item_count, c.items_by_pk.count())
+
+    def test_add_related_count_without_objects_manager(self):
+        root = Genre.objects.create(name="Root")
+        child = Genre.objects.create(name="Child", parent=root)
+        GameReview.reviews.create(genre=root)
+        GameReview.reviews.create(genre=child)
+        GameReview.reviews.create(genre=child)
+        root.refresh_from_db()
+        queryset = Genre.objects.filter(pk__in=[root.pk, child.pk])
+
+        counts = {
+            g.name: g.review_count
+            for g in Genre.objects.add_related_count(
+                queryset, GameReview, "genre", "review_count"
+            )
+        }
+        self.assertEqual(counts, {"Root": 1, "Child": 2})
+
+        counts = {
+            g.name: g.review_count
+            for g in Genre.objects.add_related_count(
+                queryset, GameReview, "genre", "review_count", cumulative=True
+            )
+        }
+        self.assertEqual(counts, {"Root": 3, "Child": 2})
 
     def test_add_related_count_multistep(self):
         queryset = Category.objects.filter(name="Xbox 360").order_by("id")
