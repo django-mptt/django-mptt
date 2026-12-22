@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import contextlib
 import copy
 import inspect
@@ -18,7 +20,7 @@ from django.utils.translation import gettext as _
 
 from mptt.compat import cached_field_value
 from mptt.fields import TreeForeignKey, TreeManyToManyField, TreeOneToOneField
-from mptt.managers import TreeManager
+from mptt.managers import Position, TreeManager
 from mptt.signals import node_moved
 from mptt.utils import _get_tree_model
 
@@ -841,12 +843,12 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
 
     def insert_at(
         self,
-        target,
-        position="first-child",
-        save=False,
-        allow_existing_pk=False,
-        refresh_target=True,
-    ):
+        target: MPTTModel | None,
+        position: Position = "first-child",
+        save: bool = False,
+        allow_existing_pk: bool = False,
+        refresh_target: bool = True,
+    ) -> None:
         """
         Convenience method for calling ``TreeManager.insert_node`` with this
         model instance.
@@ -923,7 +925,9 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             return True
         return other.is_descendant_of(self)
 
-    def move_to(self, target, position="first-child"):
+    def move_to(
+        self, target: MPTTModel | None, position: Position = "first-child"
+    ) -> None:
         """
         Convenience method for calling ``TreeManager.move_node`` with this
         model instance.

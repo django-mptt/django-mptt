@@ -1401,6 +1401,31 @@ class DelayedUpdatesTestCase(TreeTestCase):
         )
 
 
+class InvalidPositionTests(TreeTestCase):
+    def test_refused(self):
+        root = Genre.objects.create(name="root")
+        node = Genre.objects.create(name="node", parent=root)
+        # Without a target, and by build_tree_nodes(), it was ignored.
+        for target in (root, node, None):
+            for write in (
+                lambda target: Genre.objects.get(name="node").move_to(
+                    target, "unknown"
+                ),
+                lambda target: Genre(name="new").insert_at(
+                    target, "unknown", save=True
+                ),
+                lambda target: Genre.objects.build_tree_nodes(
+                    {"name": "new"}, target, "unknown"
+                ),
+            ):
+                with (
+                    self.subTest(target=target),
+                    self.assertRaisesMessage(ValueError, "invalid position"),
+                ):
+                    write(target)
+        self.assertEqual(Genre.objects.count(), 2)
+
+
 class DelayedPositionTests(TreeTestCase):
     """
     ``delay_mptt_updates()`` keeps the positions of moved and new nodes (#859).

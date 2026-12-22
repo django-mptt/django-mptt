@@ -164,6 +164,10 @@ Next version
   ``move_to(target, "left")`` or just ``move_to(target)``. They ended up
   somewhere among their siblings. Costs one more query per node, not for
   models with ``order_insertion_by`` (#859).
+- ``move_to()``, ``insert_at()`` and the ``TreeManager`` methods
+  ``move_node()``, ``insert_node()`` and ``build_tree_nodes()`` now always raise
+  ``ValueError`` for an unknown ``position``. ``build_tree_nodes()`` treated it
+  as ``last-child``, the others ignored it if ``target`` was ``None``.
 - ``MPTTModel.refresh_from_db()`` didn't update the parent and
   ``order_insertion_by`` values ``save()`` compares against to detect a move.
   After a refresh of a node moved elsewhere in the meantime, ``save()`` moved

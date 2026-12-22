@@ -8,7 +8,7 @@ import contextlib
 import functools
 from collections import defaultdict
 from itertools import groupby
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 from django.db import connections, models, router, transaction
 from django.db.models import (
@@ -37,6 +37,14 @@ __all__ = ("TreeManager",)
 
 # Where to put a node relative to a target.
 Position = Literal["first-child", "last-child", "left", "right"]
+
+
+def _check_position(position: str) -> None:
+    """
+    For the public methods, so that all others can rely on a valid position.
+    """
+    if position not in get_args(Position):
+        raise ValueError(_("An invalid position was given: %s.") % position)
 
 
 class SQCount(Subquery):
@@ -582,13 +590,13 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
     @unfiltered_manager
     def insert_node(
         self,
-        node,
-        target,
-        position="last-child",
-        save=False,
-        allow_existing_pk=False,
-        refresh_target=True,
-    ):
+        node: MPTTModel,
+        target: MPTTModel | None,
+        position: Position = "last-child",
+        save: bool = False,
+        allow_existing_pk: bool = False,
+        refresh_target: bool = True,
+    ) -> MPTTModel:
         """
         Sets up the tree state for ``node`` (which has not yet been
         inserted into in the database) so it will be positioned relative
@@ -608,6 +616,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         set the node's parent and let mptt call this during save.
         """
 
+        _check_position(position)
         if self._db is None:
             # Like move_node(): all queries go to the node's write database.
             node._mptt_use_write_db()
@@ -868,7 +877,12 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         # again to the default position.
         self._sync_cached_parent(node)
 
-    def move_node(self, node, target, position="last-child"):
+    def move_node(
+        self,
+        node: MPTTModel,
+        target: MPTTModel | None,
+        position: Position = "last-child",
+    ) -> None:
         """
         Moves ``node`` relative to a given ``target`` node as specified
         by ``position`` (when appropriate), by examining both nodes and
@@ -891,6 +905,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         ``MPTTMeta.order_insertion_by``.  In most cases you should just
         move the node yourself by setting node.parent.
         """
+        _check_position(position)
         if self._db is None:
             # All raw SQL and ORM queries of the move have to go to the
             # database the node is written to (#685), not to a read replica
@@ -1160,7 +1175,12 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         return row_right, row
 
     @unfiltered_manager
-    def build_tree_nodes(self, data, target=None, position="last-child"):
+    def build_tree_nodes(
+        self,
+        data: dict[str, Any],
+        target: MPTTModel | None = None,
+        position: Position = "last-child",
+    ) -> list[MPTTModel]:
         """
         Load a tree from a nested dictionary for bulk insert, returning an
         array of records. Use to efficiently insert many nodes within a tree
@@ -1194,6 +1214,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         ``target`` and ``position`` unless ``data`` gives one; the parents of
         the other records must be in ``data``.
         """
+        _check_position(position)
         opts = self.model._mptt_meta
         if target and target.is_root_node() and position in ("left", "right"):
             # A sibling of a root node is a new tree next to the target's.
@@ -1290,12 +1311,10 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             space_target = target_right - 1 if position == "last-child" else target_left
             level_change = level - target_level - 1
             parent = target
-        elif position == "left" or position == "right":
+        else:
             space_target = target_left - 1 if position == "left" else target_right
             level_change = level - target_level
             parent = getattr(target, self.parent_attr)
-        else:
-            raise ValueError(_("An invalid position was given: %s.") % position)
 
         left_right_change = left - space_target - 1
 
@@ -1441,11 +1460,9 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             if position == "left":
                 space_target = target_tree_id - 1
                 new_tree_id = target_tree_id
-            elif position == "right":
+            else:
                 space_target = target_tree_id
                 new_tree_id = target_tree_id + 1
-            else:
-                raise ValueError(_("An invalid position was given: %s.") % position)
 
             self._create_tree_space(space_target)
             if tree_id > space_target:
@@ -1468,7 +1485,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
                     new_tree_id = target_tree_id
                     lower_bound, upper_bound = new_tree_id, tree_id
                     shift = 1
-            elif position == "right":
+            else:
                 if target_tree_id > tree_id:
                     new_tree_id = target_tree_id
                     lower_bound, upper_bound = tree_id, target_tree_id
@@ -1480,8 +1497,6 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
                     new_tree_id = getattr(right_sibling, self.tree_id_attr)
                     lower_bound, upper_bound = new_tree_id, tree_id
                     shift = 1
-            else:
-                raise ValueError(_("An invalid position was given: %s.") % position)
 
             self._execute_tree_sql(
                 """
@@ -1626,7 +1641,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
                     new_right = target_left + width
             level_change = level - target_level - 1
             parent = target
-        elif position == "left" or position == "right":
+        else:
             if node == target:
                 raise InvalidMove(_("A node may not be made a sibling of itself."))
             elif left < target_left < right:
@@ -1649,8 +1664,6 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
                     new_right = target_right + width
             level_change = level - target_level
             parent = getattr(target, self.parent_attr)
-        else:
-            raise ValueError(_("An invalid position was given: %s.") % position)
 
         left_boundary = min(left, new_left)
         right_boundary = max(right, new_right)
