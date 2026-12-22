@@ -257,16 +257,29 @@ a single test class::
 
     tox -e py313-djmain -- myapp.tests.OrderedInsertionSortingTestCase
 
-To run them on PostgreSQL instead, add the ``pg`` factor; ``DB_HOST``,
-``DB_PORT``, ``DB_USER`` and ``DB_PASSWORD`` say where the server is
-(``localhost``, ``5432``, ``postgres`` and ``postgres`` by default). The tests
-create their databases themselves, e.g. in a throwaway container::
+To run them on PostgreSQL or MySQL instead, add the ``pg`` or ``mysql``
+factor; ``DB_HOST``, ``DB_PORT``, ``DB_USER`` and ``DB_PASSWORD`` say where the
+server is (``localhost`` or ``127.0.0.1``, the default port, and
+``postgres``/``postgres`` or ``root``/``mysql`` by default). The tests create their databases themselves,
+e.g. in a throwaway container::
 
     docker run -d --rm --name mptt-pg -p 15432:5432 \
         -e POSTGRES_PASSWORD=postgres postgres:18-alpine
     DB_PORT=15432 tox -e py313-dj60-pg
 
-CI runs one such combination besides the SQLite ones.
+    docker run -d --rm --name mptt-mysql -p 13306:3306 \
+        -e MYSQL_ROOT_PASSWORD=mysql mysql:8.4
+    DB_PORT=13306 tox -e py313-dj60-mysql
+
+The ``mysql`` factor installs mysqlclient, which needs MySQL's client library
+to build. Without it, ``MPTT_MYSQL_DRIVER=PyMySQL`` installs the pure Python
+PyMySQL instead.
+
+On MySQL, tests compare primary keys only relative to each other, and the
+doctest is skipped: its AUTO_INCREMENT counter doesn't go back when a test is
+rolled back.
+
+CI runs one such combination for each database besides the SQLite ones.
 
 The browser tests for the JavaScript of the draggable admin need Playwright
 and Chromium, which this environment installs. They are skipped in the others::
