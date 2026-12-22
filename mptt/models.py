@@ -991,16 +991,16 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                 # possibly-correct values.  otherwise, meh.
                 if parent:
                     left = parent._mpttfield("left") + 1
-                    setattr(self, opts.left_attr, left)
-                    setattr(self, opts.right_attr, left + 1)
-                    setattr(self, opts.level_attr, parent._mpttfield("level") + 1)
-                    setattr(self, opts.tree_id_attr, parent._mpttfield("tree_id"))
+                    _tm._set_tree_position(
+                        self,
+                        left=left,
+                        right=left + 1,
+                        level=parent._mpttfield("level") + 1,
+                        tree_id=parent._mpttfield("tree_id"),
+                    )
                     _tm._post_insert_update_cached_parent_right(parent, 2, self)
                 else:
-                    setattr(self, opts.left_attr, 1)
-                    setattr(self, opts.right_attr, 2)
-                    setattr(self, opts.level_attr, 0)
-                    setattr(self, opts.tree_id_attr, 0)
+                    _tm._set_tree_position(self, left=1, right=2, level=0, tree_id=0)
             return super().save(*args, **kwargs)
 
         parent_id = opts.get_raw_field_value(self, opts.parent_attr)
