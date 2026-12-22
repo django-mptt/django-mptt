@@ -916,16 +916,27 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         return children
 
     @unfiltered_manager
-    def rebuild(self, batch_size=1000, **filters) -> None:
+    def rebuild(self, batch_size=1000, tree_id=None) -> None:
         """
-        Rebuilds all trees in the database table using `parent` link.
+        Rebuilds all trees in the database table, or only the tree
+        ``tree_id``, using `parent` link.
         """
+        # No other filters: nodes they leave out would keep their old place,
+        # in a tree or with a tree id which is given to other nodes here.
+        filters = {} if tree_id is None else {"tree_id": tree_id}
         self._find_out_rebuild_fields()
 
         parents = self._get_parents(**filters)
+        if tree_id is None:
+            tree_id = 1
+        elif len(parents) > 1:
+            # The second one would get the id of the next tree.
+            raise RuntimeError(
+                "More than one root node with tree_id %d. That's invalid,"
+                " do a full rebuild." % tree_id
+            )
         children = self._get_children(**filters)
 
-        tree_id = filters.get("tree_id", 1)
         nodes_to_update = []
         for index, parent in enumerate(parents):
             self._rebuild_helper(
@@ -970,22 +981,14 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         return right + 1
 
     @unfiltered_manager
-    def partial_rebuild(self, tree_id, batch_size=1000, **filters):
+    def partial_rebuild(self, tree_id, batch_size=1000):
         """
         Partially rebuilds a tree i.e. It rebuilds only the tree with given
         ``tree_id`` in database table using ``parent`` link.
         """
-        count = self._mptt_filter(parent=None, tree_id=tree_id, **filters).count()
-
-        if count == 0:
-            return
-        elif count == 1:
-            self.rebuild(batch_size=batch_size, tree_id=tree_id, **filters)
-        else:
-            raise RuntimeError(
-                "More than one root node with tree_id %d. That's invalid,"
-                " do a full rebuild." % tree_id
-            )
+        # The tree may be gone at the end of delay_mptt_updates().
+        if self._mptt_filter(parent=None, tree_id=tree_id).exists():
+            self.rebuild(batch_size=batch_size, tree_id=tree_id)
 
     @unfiltered_manager
     def check_tree(self, tree_id=None) -> list[str]:

@@ -134,6 +134,13 @@ Next version
   setting ``pk = None``, raised ``ValueError: Cannot force an update in
   save() with no primary key``. Like in plain Django, such an instance is
   now inserted as a new node.
+- **Backwards incompatible:** ``TreeManager.rebuild()`` and
+  ``partial_rebuild()`` no longer accept arbitrary filters, only ``tree_id``.
+  They were undocumented and broke trees: ``rebuild(name="x")`` numbered the
+  matching trees from 1, although other trees had these ids already, and
+  left out children not matching the filter. ``rebuild(tree_id=...)`` now
+  raises ``RuntimeError`` if several root nodes have that ``tree_id``, like
+  ``partial_rebuild()``; it gave them the ids of the following trees.
 - ``mptt.models.classproperty`` and ``mptt.models.classpropertytype`` are
   removed. They were unused, and unusable: using ``classproperty`` as a
   decorator raised ``TypeError: 'classpropertytype' object is not callable``.

@@ -1,4 +1,5 @@
 import contextlib
+import functools
 import io
 import os
 import re
@@ -1763,6 +1764,48 @@ class OrderedInsertionDelayedUpdatesTestCase(TreeTestCase):
             5 - 3 0 1 2
         """,
         )
+
+
+class RebuildTests(TreeTestCase):
+    def setUp(self):
+        for name in "abc":
+            Genre.objects.create(name=name)
+
+    def test_rebuild_one_tree(self):
+        Genre.objects.filter(name__in="bc").update(rght=9)
+        Genre.objects.rebuild(tree_id=2)
+        self.assertEqual(
+            list(Genre.objects.values_list("name", "tree_id", "rght")),
+            [("a", 1, 2), ("b", 2, 2), ("c", 3, 9)],
+        )
+        Genre.objects.rebuild()
+
+    def test_rebuild_takes_no_other_filters(self):
+        # Used to number the matching trees from 1, whatever other trees had
+        # these ids already.
+        for rebuild in (
+            Genre.objects.rebuild,
+            functools.partial(Genre.objects.partial_rebuild, 1),
+        ):
+            with self.assertRaises(TypeError):
+                rebuild(name="c")
+        self.assertEqual(
+            list(Genre.objects.values_list("name", "tree_id")),
+            [("a", 1), ("b", 2), ("c", 3)],
+        )
+
+    def test_rebuild_one_tree_with_two_roots(self):
+        # Used to give the second root the id of the next tree.
+        Genre.objects.filter(name="b").update(tree_id=1)
+        Genre.objects.filter(name="c").update(tree_id=2)
+        for rebuild in (Genre.objects.rebuild, Genre.objects.partial_rebuild):
+            with self.assertRaisesMessage(RuntimeError, "do a full rebuild"):
+                rebuild(tree_id=1)
+        self.assertEqual(
+            list(Genre.objects.order_by("name").values_list("name", "tree_id")),
+            [("a", 1), ("b", 1), ("c", 2)],
+        )
+        Genre.objects.rebuild()
 
 
 class ManagerTests(TreeTestCase):

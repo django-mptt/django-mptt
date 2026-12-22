@@ -314,6 +314,10 @@ models, deliberately: projects rely on it to hide nodes.
   path (`ValueError`). `_is_saved()` now treats `pk is None` as unsaved; the
   #856 code replaces the outdated tree fields. Covers the old copy idiom
   (`pk = None` without `_state.adding = True`) too.
+- **`rebuild(**filters)`** — Side effect of #820, no filter but `tree_id` could
+  work: `rebuild()` assigns lft/rght and tree ids from scratch, so it has to
+  see whole trees, and all of them unless it keeps the tree id. The arguments
+  are explicit now, others raise `TypeError`.
 - **`_classproperty`** — Read-only, class-level property for the per-thread
   flags `_mptt_updates_enabled` / `_mptt_is_tracking`. Keep its `__set__`:
   it makes it a data descriptor, so assigning on an instance raises instead
