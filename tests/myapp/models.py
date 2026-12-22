@@ -77,6 +77,12 @@ class Game(models.Model):
         return self.name
 
 
+class GameReview(models.Model):
+    genre = models.ForeignKey(Genre, on_delete=models.CASCADE)
+
+    reviews = models.Manager()
+
+
 class Insert(MPTTModel):
     parent = models.ForeignKey(
         "self", null=True, blank=True, related_name="children", on_delete=models.CASCADE

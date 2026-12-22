@@ -547,7 +547,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         # Distinct: an object related to several nodes of a subtree (e.g.
         # through a many-to-many field) counts once.
         subquery = (
-            rel_model.objects.filter(**subquery_filters, **extra_filters)
+            rel_model._default_manager.filter(**subquery_filters, **extra_filters)
             .values("pk")
             .distinct()
         )
