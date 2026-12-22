@@ -107,6 +107,10 @@ Next version
   its descendants inside the block now raises ``InvalidMove``. Before, the
   nodes ended up in a cycle without a root node, which ``rebuild()`` can't
   repair.
+- ``MPTTModel.save()`` of a new node which failed inside
+  ``delay_mptt_updates()`` (e.g. because of a unique constraint) made a later
+  ``save()`` of the same instance reuse the position from the failed one. If
+  the tree had changed since, it was corrupted.
 - ``MPTTModel.save()`` making a root node a child inside
   ``delay_mptt_updates()`` now sends ``node_moved``, like all other moves, and
   no longer renumbers the trees after it: like outside the block, its former

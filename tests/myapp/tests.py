@@ -5534,6 +5534,52 @@ class SaveAtomicityTests(TreeTestCase):
             get_tree_details([node]), get_tree_details([Genre.objects.get(pk=node.pk)])
         )
 
+    def test_retry_insert_failed_in_delay_mptt_updates(self):
+        # Without tree SQL there's no transaction to restore the instance.
+        node = Genre(name="a1", parent=self.get("a"))
+        with (
+            Genre.objects.delay_mptt_updates(),
+            self.assertRaises(IntegrityError),
+            transaction.atomic(),
+        ):
+            node.save()
+        Genre.objects.create(name="a3", parent=self.get("a"))
+
+        node.name = "a4"
+        node.save()
+        self.assertTreeEqual(
+            self.named_tree(),
+            """
+            a - 1 0 1 10
+            a1 a 1 1 2 3
+            a2 a 1 1 4 5
+            a3 a 1 1 6 7
+            a4 a 1 1 8 9
+            b - 2 0 1 4
+            b1 b 2 1 2 3
+            c - 3 0 1 2""",
+        )
+
+    def test_retry_prepared_insert_after_integrity_error(self):
+        # insert_node() has made space already, the retry must not do it again.
+        node = Genre.objects.insert_node(Genre(name="a1"), self.get("a"))
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            node.save()
+
+        node.name = "a3"
+        node.save()
+        self.assertTreeEqual(
+            self.named_tree(),
+            """
+            a - 1 0 1 8
+            a1 a 1 1 2 3
+            a2 a 1 1 4 5
+            a3 a 1 1 6 7
+            b - 2 0 1 4
+            b1 b 2 1 2 3
+            c - 3 0 1 2""",
+        )
+
     def test_plain_save_after_failed_move_to(self):
         a2 = self.get("a2")
         with failing_save(Genre), self.assertRaises(SaveFailed):

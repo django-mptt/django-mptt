@@ -300,11 +300,10 @@ models, deliberately: projects rely on it to hide nodes.
     which says nothing about the stored tree. It skips the written node.
   - A `save()` that moves the node leaves the tree fields out of Django's
     `UPDATE` too, so for existing nodes only the tree SQL writes them.
-  - Known, not fixed: an insert failing inside `delay_mptt_updates()` (e.g. a
-    unique constraint) keeps `_mptt_insert_prepared`, as there is no tree SQL
-    and so no transaction to restore. Saving that instance again after other
-    writes puts it at the outdated position. Deep fuzz runs report it for
-    deleted instances saved again with `update_fields`.
+  - An insert failing inside `delay_mptt_updates()` (e.g. a unique constraint)
+    has no tree SQL and so no transaction which restores the instance; `save()`
+    removes the `_mptt_insert_prepared` it has set itself. Not the one from
+    `insert_node(save=False)`: the space made there is still in the tree.
 - **`drilldown_tree_for_node` with an unknown model** — `apps.get_model()`
   raises `LookupError`, never returns `None`, so the `TemplateSyntaxError`
   check was dead; a malformed `app.Model.field` spec raised `ValueError`.

@@ -1050,6 +1050,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                 self._mptt_saved_and_moved(moved, position_saved)
         else:
             was_adding = self._state.adding
+            was_prepared = getattr(self, "_mptt_insert_prepared", False)
             try:
                 moved = self._mptt_save(args, kwargs, _tm, existing, change)
             except BaseException:
@@ -1057,6 +1058,13 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                     # A post_save handler raised after the INSERT, which
                     # stays. A retried save has to see a saved node.
                     self._mptt_set_saved(position_saved)
+                elif not was_prepared:
+                    # The position is from this failed insert, inside
+                    # delay_mptt_updates(). A retried save has to find it
+                    # again, the tree may have changed by then. (If
+                    # insert_node() has prepared the node, it has made space
+                    # in the tree, which the retried save has to use.)
+                    self.__dict__.pop("_mptt_insert_prepared", None)
                 raise
             self._mptt_saved_and_moved(moved, position_saved)
 
