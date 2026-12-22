@@ -8,7 +8,7 @@ import contextlib
 import functools
 from collections import defaultdict
 from itertools import groupby
-from typing import TYPE_CHECKING, Any, Literal, get_args
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, get_args
 
 from django.db import connections, models, router, transaction
 from django.db.models import (
@@ -30,10 +30,16 @@ from mptt.utils import _get_tree_model
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
     from mptt.models import MPTTModel
 
 
 __all__ = ("TreeManager",)
+
+_Method = TypeVar("_Method", bound="Callable[..., Any]")
+_Node = TypeVar("_Node", bound="MPTTModel")
+_QuerySet = TypeVar("_QuerySet", bound=models.QuerySet)
 
 # Where to put a node relative to a target.
 Position = Literal["first-child", "last-child", "left", "right"]
@@ -65,7 +71,7 @@ def _expect(pk, field, value, expected):
 _UNSET = object()
 
 
-def delegate_manager(method):
+def delegate_manager(method: _Method) -> _Method:
     """
     Delegate method calls to base manager, if exists.
     """
@@ -82,7 +88,7 @@ def delegate_manager(method):
     return wrapped
 
 
-def unfiltered_manager(method):
+def unfiltered_manager(method: _Method) -> _Method:
     """
     Run tree writes on a manager which sees every row, even if this manager
     filters its ``get_queryset()``.
@@ -142,7 +148,12 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             .order_by(self.tree_id_attr, self.left_attr)
         )
 
-    def _get_queryset_relatives(self, queryset, direction, include_self):
+    def _get_queryset_relatives(
+        self,
+        queryset: models.QuerySet,
+        direction: Literal["asc", "desc"],
+        include_self: bool,
+    ):
         """
         Returns a queryset containing either the descendants
         ``direction == desc`` or the ancestors ``direction == asc`` of a given
@@ -265,7 +276,9 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
 
         return self.filter(filters)
 
-    def get_queryset_descendants(self, queryset, include_self=False):
+    def get_queryset_descendants(
+        self, queryset: models.QuerySet, include_self: bool = False
+    ):
         """
         Returns a queryset containing the descendants of all nodes in the
         given queryset.
@@ -275,7 +288,9 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         """
         return self._get_queryset_relatives(queryset, "desc", include_self)
 
-    def get_queryset_ancestors(self, queryset, include_self=False):
+    def get_queryset_ancestors(
+        self, queryset: models.QuerySet, include_self: bool = False
+    ):
         """
         Returns a queryset containing the ancestors
         of all nodes in the given queryset.
@@ -286,7 +301,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         return self._get_queryset_relatives(queryset, "asc", include_self)
 
     @contextlib.contextmanager
-    def disable_mptt_updates(self):
+    def disable_mptt_updates(self) -> Iterator[None]:
         """
         Context manager. Disables mptt updates.
 
@@ -362,7 +377,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
                 self.model._set_mptt_updates_enabled(True)
 
     @contextlib.contextmanager
-    def delay_mptt_updates(self):
+    def delay_mptt_updates(self) -> Iterator[None]:
         """
         Context manager. Delays mptt updates until the end of a block of bulk
         processing.
@@ -437,23 +452,23 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
                     partial_rebuild(tree_id)
 
     @property
-    def parent_attr(self):
+    def parent_attr(self) -> str:
         return self.model._mptt_meta.parent_attr
 
     @property
-    def left_attr(self):
+    def left_attr(self) -> str:
         return self.model._mptt_meta.left_attr
 
     @property
-    def right_attr(self):
+    def right_attr(self) -> str:
         return self.model._mptt_meta.right_attr
 
     @property
-    def tree_id_attr(self):
+    def tree_id_attr(self) -> str:
         return self.model._mptt_meta.tree_id_attr
 
     @property
-    def level_attr(self):
+    def level_attr(self) -> str:
         return self.model._mptt_meta.level_attr
 
     def _translate_lookups(self, **lookups):
@@ -521,13 +536,13 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
 
     def add_related_count(
         self,
-        queryset,
-        rel_model,
-        rel_field,
-        count_attr,
-        cumulative=False,
-        extra_filters=None,
-    ):
+        queryset: _QuerySet,
+        rel_model: type[models.Model],
+        rel_field: str,
+        count_attr: str,
+        cumulative: bool = False,
+        extra_filters: dict[str, Any] | None = None,
+    ) -> _QuerySet:
         """
         Adds a related item count to a given ``QuerySet`` using its
         ``extra`` method, for a ``Model`` class which has a relation to
@@ -590,13 +605,13 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
     @unfiltered_manager
     def insert_node(
         self,
-        node: MPTTModel,
+        node: _Node,
         target: MPTTModel | None,
         position: Position = "last-child",
         save: bool = False,
         allow_existing_pk: bool = False,
         refresh_target: bool = True,
-    ) -> MPTTModel:
+    ) -> _Node:
         """
         Sets up the tree state for ``node`` (which has not yet been
         inserted into in the database) so it will be positioned relative
@@ -980,7 +995,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         node._mptt_meta.update_mptt_cached_fields(node, [self.parent_attr])
 
     @delegate_manager
-    def root_node(self, tree_id):
+    def root_node(self, tree_id: int):
         """
         Returns the root node of the tree with the given id.
         """
@@ -1036,7 +1051,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         return children
 
     @unfiltered_manager
-    def rebuild(self, batch_size=1000, tree_id=None) -> None:
+    def rebuild(self, batch_size: int = 1000, tree_id: int | None = None) -> None:
         """
         Rebuilds all trees in the database table, or only the tree
         ``tree_id``, using `parent` link.
@@ -1100,7 +1115,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         return right + 1
 
     @unfiltered_manager
-    def partial_rebuild(self, tree_id, batch_size=1000):
+    def partial_rebuild(self, tree_id: int, batch_size: int = 1000) -> None:
         """
         Partially rebuilds a tree i.e. It rebuilds only the tree with given
         ``tree_id`` in database table using ``parent`` link.
@@ -1110,7 +1125,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             self.rebuild(batch_size=batch_size, tree_id=tree_id)
 
     @unfiltered_manager
-    def check_tree(self, tree_id=None) -> list[str]:
+    def check_tree(self, tree_id: int | None = None) -> list[str]:
         """
         Checks the stored tree fields against the parent links, without
         changing anything. Returns one message per broken tree, describing
@@ -1180,7 +1195,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         data: dict[str, Any],
         target: MPTTModel | None = None,
         position: Position = "last-child",
-    ) -> list[MPTTModel]:
+    ) -> list[Any]:
         """
         Load a tree from a nested dictionary for bulk insert, returning an
         array of records. Use to efficiently insert many nodes within a tree

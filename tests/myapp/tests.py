@@ -18,6 +18,7 @@ from django.contrib.auth.models import Group, Permission, User
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, connection, connections, models, transaction
+from django.db.migrations.state import ModelState
 from django.db.models import Index, ProtectedError, Q, RestrictedError
 from django.db.models.query_utils import DeferredAttribute
 from django.db.models.signals import post_delete, post_init, post_save, pre_save
@@ -48,6 +49,7 @@ from myapp.models import (
     ConcreteModel,
     CustomParentAttrModel,
     CustomPKName,
+    CustomQuerySetNode,
     CustomTreeManager,
     CustomTreeQueryset,
     DoubleProxyModel,
@@ -60,6 +62,7 @@ from myapp.models import (
     MultiTableInheritanceA1,
     MultiTableInheritanceA2,
     Node,
+    NodeQuerySet,
     NotConcreteFieldModel,
     NullableDescOrderedInsertionModel,
     NullableMultiOrderModel,
@@ -6767,3 +6770,43 @@ class RecipeTests(TreeTestCase):
             list(node.get_children())
         with self.assertNumQueries(1):
             node.save()
+
+
+class QuerySetTypeTests(TreeTestCase):
+    """
+    ``MPTTModel[MyQuerySet]`` is only for type checkers.
+    """
+
+    @isolate_apps("myapp")
+    def test_no_difference_at_runtime(self):
+        self.assertIs(MPTTModel[TreeQuerySet], MPTTModel)
+
+        class Shelf(MPTTModel["TreeQuerySet[Shelf]"]):
+            parent = TreeForeignKey("self", null=True, on_delete=models.CASCADE)
+
+            class Meta:
+                app_label = "myapp"
+
+        self.assertEqual(Shelf.__mro__, (Shelf, *MPTTModel.__mro__))
+        self.assertEqual(MPTTModel.__bases__, (models.Model,))
+        # What migrations contain.
+        self.assertEqual(ModelState.from_model(Shelf).bases, (models.Model,))
+
+    def test_methods_return_the_managers_queryset_class(self):
+        # What the brackets promise.
+        root = CustomQuerySetNode.objects.create(name="root")
+        node = CustomQuerySetNode.objects.create(name="node", parent=root)
+        CustomQuerySetNode.objects.create(name="leaf", parent=node)
+        for name in ("root", "node", "leaf"):
+            node = CustomQuerySetNode.objects.get(name=name)
+            for method in (
+                "get_ancestors",
+                "get_children",
+                "get_descendants",
+                "get_family",
+                "get_leafnodes",
+                "get_siblings",
+            ):
+                with self.subTest(name=name, method=method):
+                    queryset = getattr(node, method)()
+                    self.assertIsInstance(queryset, NodeQuerySet)

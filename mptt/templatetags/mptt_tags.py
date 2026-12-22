@@ -3,6 +3,10 @@ Template tags for working with lists of model instances which represent
 trees.
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 from django import template
 from django.apps import apps
 from django.core.exceptions import FieldDoesNotExist
@@ -10,7 +14,17 @@ from django.utils.encoding import force_str
 from django.utils.safestring import mark_safe
 from django.utils.translation import gettext as _
 
-from mptt.utils import drilldown_tree_for_node, get_cached_trees, tree_item_iterator
+from mptt.utils import (
+    _Node,
+    drilldown_tree_for_node,
+    get_cached_trees,
+    tree_item_iterator,
+)
+
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
+    from typing import Any
 
 
 register = template.Library()
@@ -238,7 +252,9 @@ def do_drilldown_tree_for_node(parser, token):
 
 
 @register.filter
-def tree_info(items, features=None):
+def tree_info(
+    items: Iterable[_Node], features: str | None = None
+) -> Iterator[tuple[_Node, dict[str, Any]]]:
     """
     Given a list of tree items, produces doubles of a tree item and a
     ``dict`` containing information about the tree structure around the
@@ -275,7 +291,7 @@ def tree_info(items, features=None):
 
 
 @register.filter
-def tree_path(items, separator=" :: "):
+def tree_path(items: Iterable[object], separator: str = " :: ") -> str:
     """
     Creates a tree path represented by a list of ``items`` by joining
     the items with a ``separator``.
@@ -296,7 +312,7 @@ def tree_path(items, separator=" :: "):
 
 
 @register.filter
-def cache_tree_children(queryset):
+def cache_tree_children(queryset: Iterable[_Node]) -> list[_Node]:
     """
     Alias to `mptt.utils.get_cached_trees`.
     """

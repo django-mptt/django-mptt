@@ -168,6 +168,12 @@ Next version
   ``move_node()``, ``insert_node()`` and ``build_tree_nodes()`` now always raise
   ``ValueError`` for an unknown ``position``. ``build_tree_nodes()`` treated it
   as ``last-child``, the others ignored it if ``target`` was ``None``.
+- The public methods and functions have type hints where they are simple. The
+  package isn't marked as typed (``py.typed``), so mypy still ignores them;
+  editors and Pyright use them.
+- ``MPTTModel[GenreQuerySet]`` tells type checkers which querysets
+  ``get_children()`` and similar methods return. Optional, without any effect at
+  runtime. The docs have a recipe for using type hints.
 - ``MPTTModel.refresh_from_db()`` didn't update the parent and
   ``order_insertion_by`` values ``save()`` compares against to detect a move.
   After a refresh of a node moved elsewhere in the meantime, ``save()`` moved

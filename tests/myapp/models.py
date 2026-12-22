@@ -8,6 +8,7 @@ import mptt
 from mptt.fields import TreeForeignKey, TreeManyToManyField, TreeOneToOneField
 from mptt.managers import TreeManager
 from mptt.models import MPTTModel
+from mptt.querysets import TreeQuerySet
 
 
 class CustomTreeQueryset(QuerySet):
@@ -99,6 +100,22 @@ class ParentToField(MPTTModel):
         related_name="children",
         on_delete=models.CASCADE,
     )
+
+    def __str__(self):
+        return self.name
+
+
+class NodeQuerySet(TreeQuerySet["CustomQuerySetNode"]):
+    pass
+
+
+class CustomQuerySetNode(MPTTModel[NodeQuerySet]):
+    name = models.CharField(max_length=50)
+    parent = TreeForeignKey(
+        "self", null=True, blank=True, related_name="children", on_delete=models.CASCADE
+    )
+
+    objects = TreeManager.from_queryset(NodeQuerySet)()
 
     def __str__(self):
         return self.name

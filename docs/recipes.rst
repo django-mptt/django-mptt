@@ -124,6 +124,46 @@ Otherwise they are loaded with extra queries for every node once a method like
     Genre.objects.only("name", "parent", "lft", "rght", "tree_id", "level")
 
 
+.. _recipe-type-hints:
+
+Use type hints
+==============
+
+The public methods of django-mptt have type hints. Pyright, and editors using it,
+such as VS Code, read them without any setup. To get the most out of them:
+
+1. Install type stubs for Django, such as `django-stubs`_, in your development
+   environment. Django has no type hints of its own, so without stubs type
+   checkers can only guess the types of fields and querysets.
+2. Declare which querysets ``get_children()``, ``get_descendants()`` etc. return,
+   type checkers can't find out. Put the queryset class in brackets after
+   ``MPTTModel``::
+
+       class GenreQuerySet(TreeQuerySet["Genre"]):
+           def popular(self):
+               return self.filter(popular=True)
+
+       class Genre(MPTTModel[GenreQuerySet]):
+           ...
+           objects = TreeManager.from_queryset(GenreQuerySet)()
+
+   With the default manager use ``MPTTModel["TreeQuerySet[Genre]"]``. The
+   brackets are optional and make no difference at runtime. Without them the
+   results aren't checked.
+3. mypy ignores the hints, as django-mptt isn't marked as a typed package. To use
+   them anyway, add this to your ``mypy.ini``::
+
+       [mypy-mptt.*]
+       follow_untyped_imports = True
+       ignore_errors = True
+
+   ``ignore_errors`` only hides errors in the code of django-mptt itself. mypy
+   then also reports errors in valid code, mostly for models with their own
+   manager, such as for ``objects`` in the example above.
+
+.. _`django-stubs`: https://github.com/typeddjango/django-stubs
+
+
 More recipes
 ============
 
