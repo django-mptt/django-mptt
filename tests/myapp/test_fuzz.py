@@ -170,6 +170,10 @@ class Runner:
                 for op in ops:
                     self.step(op)
                 self.check_links()
+                siblings = self.siblings()
+            # Models with order_insertion_by are sorted by the rebuild.
+            if not self.ordered and self.siblings() != siblings:
+                raise Failure("delayed rebuild changed the order of siblings")
         except (Failure, Refused):
             raise
         except Exception as e:
@@ -335,6 +339,15 @@ class Runner:
     def links(self):
         return dict(self.model._base_manager.values_list("pk", "parent_id"))
 
+    def siblings(self):
+        """The nodes by parent, in order."""
+        siblings = {}
+        for pk, parent_id in self.model._base_manager.order_by(
+            "tree_id", "lft"
+        ).values_list("pk", "parent_id"):
+            siblings.setdefault(parent_id, []).append(pk)
+        return siblings
+
     def expected_place(self, target, position):
         if target is None:
             return None, None
@@ -406,18 +419,18 @@ class Runner:
                 f"{kind}: wrong parent", f"{row['parent_id']}, expected {parent_id}"
             )
         if self.delayed:
-            return  # Tree fields and positions are only right after the block.
-        self.check_tree()
-        memory = {field: getattr(instance, field) for field in fields}
-        if memory != row:
-            raise Failure(f"{kind}: outdated in memory", f"{memory}, stored {row}")
+            # The tree fields are only right after the block, but their order
+            # among siblings is, unless the rebuild sorts them.
+            if self.ordered:
+                return
+        else:
+            self.check_tree()
+            memory = {field: getattr(instance, field) for field in fields}
+            if memory != row:
+                raise Failure(f"{kind}: outdated in memory", f"{memory}, stored {row}")
         if position is not None:
             position, target = position
-            siblings = list(
-                self.model._base_manager.filter(parent_id=parent_id)
-                .order_by(*self.model._mptt_meta.tree_fields[2:3], "lft")
-                .values_list("pk", flat=True)
-            )
+            siblings = self.siblings()[parent_id]
             index = siblings.index(instance.pk)
             if (
                 index

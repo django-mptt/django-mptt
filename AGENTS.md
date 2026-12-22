@@ -335,6 +335,12 @@ models, deliberately: projects rely on it to hide nodes.
   `using` only if a router would pick another database, as overrides of
   `save()` may not accept it. A target instance from another database is
   refused by Django's relation check, before anything is committed.
+- **Positions inside `delay_mptt_updates()` (#859)** — lft only sorts siblings
+  there, but no space was made, so a node got the lft of a sibling.
+  `_delayed_left()` shifts just the siblings after it, or appends after the
+  highest lft: the parent's rght doesn't change in the block, so several
+  appended nodes would tie. `DelayedPositionTests` and the fuzz test compare
+  with the same writes outside the block.
 - **`delay_mptt_updates()` and other databases** — Known, deliberately not fixed
   but documented (docstring, "What can break a tree"): only tree ids are
   tracked, without the database, and the rebuild uses the manager's. Nobody has

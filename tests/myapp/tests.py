@@ -1200,9 +1200,10 @@ class DelayedUpdatesTestCase(TreeTestCase):
         self.assertFalse(ConcreteModel._mptt_is_tracking)
 
     def test_insert_child(self):
-        with self.assertNumQueries(7), ConcreteModel.objects.delay_mptt_updates():
-            with self.assertNumQueries(2):
+        with self.assertNumQueries(8), ConcreteModel.objects.delay_mptt_updates():
+            with self.assertNumQueries(3):
                 # 1 query for target stale check,
+                # 1 query for the last sibling,
                 # 1 query to save node.
                 ConcreteModel.objects.create(name="e", parent=self.d)
             # 3rd query here:
@@ -1264,11 +1265,12 @@ class DelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_node_same_tree(self):
-        with self.assertNumQueries(11), ConcreteModel.objects.delay_mptt_updates():
-            with self.assertNumQueries(6):
+        with self.assertNumQueries(12), ConcreteModel.objects.delay_mptt_updates():
+            with self.assertNumQueries(7):
                 # 2 queries for the transaction around the tree writes (#871),
                 # 1 to reload the stored positions of the node and its new parent
                 # 1 query to find descendants to take along
+                # 1 query for the last sibling
                 # 1 for its new place, 1 for the user's fields
                 self.c.parent = self.b
                 self.c.save()
@@ -1297,11 +1299,12 @@ class DelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_node_different_tree(self):
-        with self.assertNumQueries(11), ConcreteModel.objects.delay_mptt_updates():
-            with self.assertNumQueries(6):
+        with self.assertNumQueries(12), ConcreteModel.objects.delay_mptt_updates():
+            with self.assertNumQueries(7):
                 # 2 queries for the transaction around the tree writes (#871),
                 # 1 to reload the stored positions of the node and its new parent
                 # 1 query to find descendants to take along
+                # 1 query for the last sibling
                 # 1 for its new place, 1 for the user's fields
                 self.d.parent = self.c
                 self.d.save()
@@ -1364,11 +1367,12 @@ class DelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_root_to_child(self):
-        with self.assertNumQueries(11), ConcreteModel.objects.delay_mptt_updates():
-            with self.assertNumQueries(6):
+        with self.assertNumQueries(12), ConcreteModel.objects.delay_mptt_updates():
+            with self.assertNumQueries(7):
                 # 2 queries for the transaction around the tree writes (#871),
                 # 1 to reload the stored positions of the node and its new parent
                 # 1 query to find descendants to take along
+                # 1 query for the last sibling
                 # 1 for its new place, 1 for the user's fields
                 self.d.parent = self.c
                 self.d.save()
@@ -1394,6 +1398,76 @@ class DelayedUpdatesTestCase(TreeTestCase):
             4 3 1 2 5 6
             5 - 3 0 1 2
         """,
+        )
+
+
+class DelayedPositionTests(TreeTestCase):
+    """
+    ``delay_mptt_updates()`` keeps the positions of moved and new nodes (#859).
+    """
+
+    def setUp(self):
+        for name in "ab":
+            root = Genre.objects.create(name=name)
+            for number in "123":
+                Genre.objects.create(name=name + number, parent=root)
+
+    def get(self, name):
+        return Genre.objects.get(name=name)
+
+    def names(self):
+        return [(node.name, node.level) for node in Genre.objects.all()]
+
+    def assertSameResult(self, write):
+        """``write()`` has the same result inside the block."""
+        results = []
+        for context in (contextlib.nullcontext, Genre.objects.delay_mptt_updates):
+            with transaction.atomic():
+                with context():
+                    write()
+                results.append(self.names())
+                self.assertEqual(Genre.objects.check_tree(), [])
+                transaction.set_rollback(True)
+        self.assertEqual(*results)
+
+    def test_single(self):
+        for position in ("first-child", "last-child", "left", "right"):
+            for target in ("a", "a1", "a2", "a3", "b1"):
+                for name in ("a1", "a3", "b2"):
+                    if name != target:
+                        with self.subTest(name=name, target=target, position=position):
+                            self.assertSameResult(
+                                lambda name=name, target=target, position=position: (
+                                    self.get(name).move_to(self.get(target), position)
+                                )
+                            )
+                with self.subTest(target=target, position=position):
+                    self.assertSameResult(
+                        lambda target=target, position=position: (
+                            Genre.objects.insert_node(
+                                Genre(name="new"), self.get(target), position, save=True
+                            )
+                        )
+                    )
+
+    def test_several(self):
+        def write():
+            for name in ("b3", "b1"):
+                self.get(name).move_to(self.get("a"), "last-child")
+            Genre.objects.create(name="new", parent=self.get("a"))
+            self.get("a2").move_to(self.get("b1"), "right")
+            self.get("b3").move_to(self.get("a"), "first-child")
+            self.get("a1").move_to(self.get("b3"), "left")
+            self.get("a3").move_to(self.get("b2"))
+            node = self.get("b2")
+            node.parent = self.get("a")
+            node.save()
+
+        self.assertSameResult(write)
+        write()
+        self.assertEqual(
+            [node.name for node in self.get("a").get_children()],
+            ["a1", "b3", "b1", "a2", "new", "b2"],
         )
 
 

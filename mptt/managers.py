@@ -2,10 +2,13 @@
 A custom manager for working with trees of objects.
 """
 
+from __future__ import annotations
+
 import contextlib
 import functools
 from collections import defaultdict
 from itertools import groupby
+from typing import TYPE_CHECKING, Literal
 
 from django.db import connections, models, router, transaction
 from django.db.models import (
@@ -26,7 +29,14 @@ from mptt.signals import node_moved
 from mptt.utils import _get_tree_model
 
 
+if TYPE_CHECKING:
+    from mptt.models import MPTTModel
+
+
 __all__ = ("TreeManager",)
+
+# Where to put a node relative to a target.
+Position = Literal["first-child", "last-child", "left", "right"]
 
 
 class SQCount(Subquery):
@@ -375,11 +385,9 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             queries.
 
         Positions:
-            The modified trees are rebuilt from the parent links at the end
-            of the block. Sibling order is kept for ``order_insertion_by``
-            and for root nodes, but not for ``left`` or ``right`` positions
-            next to a non-root node; those nodes end up somewhere among
-            their siblings.
+            Nodes end up at the same positions as without this context manager.
+            With ``order_insertion_by``, siblings are sorted at the end of the
+            block.
 
         Databases:
             The trees are rebuilt in the database of this manager. If you
@@ -688,7 +696,9 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
                 if parent is not None:
                     setattr(target, self.parent_attr, parent)
 
-    def _prepare_insert(self, node, target, position):
+    def _prepare_insert(
+        self, node: MPTTModel, target: MPTTModel | None, position: Position
+    ) -> None:
         """
         Sets the tree fields of ``node`` for ``insert_node()`` and makes
         space for it.
@@ -716,20 +726,24 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
 
             (
                 space_target,
-                level,
-                left,
+                level_change,
+                left_right_change,
                 parent,
                 right_shift,
             ) = self._calculate_inter_tree_move_values(node, target, position)
+            # The changes are to be subtracted from the 0 set above.
+            left = -left_right_change
 
             tree_id = getattr(target, self.tree_id_attr)
             self._create_space(2, space_target, tree_id)
+            if self.tree_model._mptt_is_tracking:
+                left = self._delayed_left(target, position, parent, left)
 
             self._set_tree_position(
                 node,
-                left=-left,
-                right=-left + 1,
-                level=-level,
+                left=left,
+                right=left + 1,
+                level=-level_change,
                 tree_id=tree_id,
                 parent=parent,
             )
@@ -739,6 +753,34 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
 
         # Tells save() to keep the tree fields set up above.
         node._mptt_insert_prepared = True
+
+    def _delayed_left(
+        self,
+        target: MPTTModel,
+        position: Position,
+        parent: MPTTModel,
+        left: int,
+    ) -> int:
+        """
+        Returns the left value for a node placed at ``position`` inside
+        ``delay_mptt_updates()``. There it only decides the order of siblings,
+        in the rebuild at the end. ``_create_space()`` makes no space, so
+        ``left`` may be the one of a sibling too (#859): shift the siblings
+        after the node, their descendants don't matter.
+        """
+        if self.model._mptt_meta.order_insertion_by:
+            return left  # The rebuild sorts by these fields.
+        siblings = self._mptt_filter(parent=parent)
+        if position == "last-child":
+            last = siblings.aggregate(last=Max(self.left_attr))["last"]
+            return left if last is None else last + 1
+        if position == "first-child":
+            left = 0
+        else:
+            left = getattr(target, self.left_attr) + (position == "right")
+        following = self._mptt_filter(siblings, left__gte=left)
+        self._mptt_update(following, left=F(self.left_attr) + 1)
+        return left
 
     @unfiltered_manager
     def _move_node(self, node, target, position="last-child"):
