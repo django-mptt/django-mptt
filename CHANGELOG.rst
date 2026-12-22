@@ -134,6 +134,12 @@ Next version
   setting ``pk = None``, raised ``ValueError: Cannot force an update in
   save() with no primary key``. Like in plain Django, such an instance is
   now inserted as a new node.
+- Trees whose parent foreign key has a ``to_field`` other than the primary
+  key: moving a node with descendants inside ``delay_mptt_updates()`` broke the
+  tree, moving it below one of them wasn't refused, ``move_to()`` raised
+  ``InvalidMove`` for root nodes or put nodes last whatever the position, and
+  ``get_siblings()``, ``get_next_sibling()`` and ``get_previous_sibling()``
+  raised ``ValueError`` or found no siblings.
 - **Backwards incompatible:** ``TreeManager.rebuild()`` and
   ``partial_rebuild()`` no longer accept arbitrary filters, only ``tree_id``.
   They were undocumented and broke trees: ``rebuild(name="x")`` numbered the

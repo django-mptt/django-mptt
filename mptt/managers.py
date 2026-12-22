@@ -747,7 +747,9 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         seen = {node.pk}  # Broken trees may contain cycles.
         pks = [node.pk]
         while pks:
-            children = self._mptt_filter(parent__in=pks).values_list("pk", flat=True)
+            # parent__pk: the parent link may refer to another field (to_field).
+            children = self._mptt_filter(parent__pk__in=pks)
+            children = children.values_list("pk", flat=True)
             pks = [pk for pk in children if pk not in seen]
             seen.update(pks)
             if pks:
@@ -780,9 +782,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             self.tree_model._mptt_track_tree_modified(tree_id)
         # Without this, save() would see a changed parent and move the node
         # again to the default position.
-        node._mptt_cached_fields[self.parent_attr] = opts.get_raw_field_value(
-            node, self.parent_attr
-        )
+        self._sync_cached_parent(node)
 
     def move_node(self, node, target, position="last-child"):
         """
@@ -855,9 +855,17 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         # a read replica (#875).
         node._mptt_refresh_fields(fields, using=self.db)
         if include_parent:
-            node._mptt_cached_fields[self.parent_attr] = (
-                node._mptt_meta.get_raw_field_value(node, self.parent_attr)
-            )
+            self._sync_cached_parent(node)
+
+    def _sync_cached_parent(self, node):
+        """
+        Makes the parent of ``node`` the one ``save()`` compares with to detect
+        a move. That's the raw value of the parent link, not necessarily the
+        parent's primary key (``to_field``).
+        """
+        node._mptt_cached_fields[self.parent_attr] = (
+            node._mptt_meta.get_raw_field_value(node, self.parent_attr)
+        )
 
     @delegate_manager
     def root_node(self, tree_id):
@@ -1313,7 +1321,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             new_tree_id,
             None,
         )
-        node._mptt_cached_fields[self.parent_attr] = None
+        self._sync_cached_parent(node)
 
     def _make_sibling_of_root_node(self, node, target, position):
         """
@@ -1481,7 +1489,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             parent,
         )
 
-        node._mptt_cached_fields[self.parent_attr] = parent.pk
+        self._sync_cached_parent(node)
 
     def _move_child_within_tree(self, node, target, position):
         """
@@ -1599,7 +1607,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         setattr(node, self.right_attr, new_right)
         setattr(node, self.level_attr, level - level_change)
         setattr(node, self.parent_attr, parent)
-        node._mptt_cached_fields[self.parent_attr] = parent.pk
+        self._sync_cached_parent(node)
 
     def _move_root_node(self, node, target, position):
         """
@@ -1666,4 +1674,4 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             new_tree_id,
             parent,
         )
-        node._mptt_cached_fields[self.parent_attr] = parent.pk
+        self._sync_cached_parent(node)

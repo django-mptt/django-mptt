@@ -63,6 +63,7 @@ from myapp.models import (
     NullableMultiOrderModel,
     NullableOrderedInsertionModel,
     OrderedInsertion,
+    ParentToField,
     Person,
     ProtectedGenreRef,
     RestrictedGenreRef,
@@ -6148,3 +6149,67 @@ class ParentWrittenWithOrderedMoveTests(TreeTestCase):
         with OrderedInsertion.objects.delay_mptt_updates():
             self.move_and_save_name()
         self.assertXBelowB()
+
+
+class ParentToFieldTests(TreeTestCase):
+    """
+    The parent foreign key may refer to another unique field than the primary
+    key; its raw values must not be mixed up with primary keys.
+    """
+
+    def setUp(self):
+        self.create("a")
+        self.create("a1", "a")
+        self.create("a2", "a")
+        self.create("a11", "a1")
+        self.create("b")
+        self.create("b1", "b")
+
+    def create(self, name, parent=None):
+        ParentToField.objects.create(name=name, parent=parent and self.get(parent))
+
+    def get(self, name):
+        return ParentToField.objects.get(name=name)
+
+    def assertChildren(self, name, children):
+        self.assertEqual([n.name for n in self.get(name).get_children()], children)
+        self.assertEqual(ParentToField.objects.check_tree(), [])
+
+    def test_siblings(self):
+        a1, a2 = self.get("a1"), self.get("a2")
+        self.assertEqual(list(a1.get_siblings()), [a2])
+        self.assertEqual(list(a1.get_siblings(include_self=True)), [a1, a2])
+        self.assertEqual(a1.get_next_sibling(), a2)
+        self.assertEqual(a2.get_previous_sibling(), a1)
+        self.assertIsNone(a2.get_next_sibling())
+
+    def test_move_keeps_position(self):
+        # save() at the end of the move saw a changed parent and moved the
+        # node again, as the last child.
+        for name in ("a", "a2"):  # A root node and a child.
+            with self.subTest(name=name):
+                node = self.get(name)
+                node.move_to(self.get("b"), "first-child")
+                self.assertEqual(node._mptt_cached_fields["parent"], "b")
+                self.assertEqual(self.get("b").get_children()[0], node)
+        self.assertChildren("b", ["a2", "a", "b1"])
+
+        node = self.get("b1")
+        node.move_to(self.get("a2"), "left")
+        self.assertChildren("b", ["b1", "a2", "a"])
+
+    def test_delayed_move_with_descendants(self):
+        with ParentToField.objects.delay_mptt_updates():
+            self.get("a").move_to(self.get("b"), "last-child")
+        self.assertChildren("b", ["b1", "a"])
+        self.assertChildren("a1", ["a11"])
+
+    def test_delayed_move_below_itself(self):
+        for target in ("a1", "a11"):
+            with (
+                self.subTest(target=target),
+                self.assertRaises(InvalidMove),
+                transaction.atomic(),
+                ParentToField.objects.delay_mptt_updates(),
+            ):
+                self.get("a").move_to(self.get(target))

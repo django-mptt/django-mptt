@@ -318,6 +318,11 @@ models, deliberately: projects rely on it to hide nodes.
   work: `rebuild()` assigns lft/rght and tree ids from scratch, so it has to
   see whole trees, and all of them unless it keeps the tree id. The arguments
   are explicit now, others raise `TypeError`.
+- **Parent link with `to_field`** — `parent_id` and `_mptt_cached_fields` hold
+  the parent's `to_field` value, not its pk. Compare and filter raw values with
+  `parent=`, pks with `parent__pk` (same SQL without `to_field`); set the
+  cached parent with `_sync_cached_parent()` only. Test model:
+  `ParentToField`.
 - **`_classproperty`** — Read-only, class-level property for the per-thread
   flags `_mptt_updates_enabled` / `_mptt_is_tracking`. Keep its `__set__`:
   it makes it a data descriptor, so assigning on an instance raises instead
