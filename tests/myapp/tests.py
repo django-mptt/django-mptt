@@ -128,6 +128,47 @@ def tree_details(text):
     return leading_whitespace_re.sub("", text.rstrip())
 
 
+def relative_keys(text):
+    """
+    Replaces the primary keys in the pk and parent columns of tree details by
+    their rank, for MySQL: its AUTO_INCREMENT counter doesn't go back on
+    rollback, and resetting it (ALTER TABLE) commits, which would keep the
+    fixtures loaded for a test class. Keys grow in creation order on every
+    database, so the structure and which node is where can still be compared.
+    """
+    rows = [line.split() for line in text.splitlines()]
+    keys = sorted({int(key) for row in rows for key in row[:2] if key.isdigit()})
+    rank = {str(key): str(index) for index, key in enumerate(keys, 1)}
+    return "\n".join(
+        " ".join([rank.get(key, key) for key in row[:2]] + row[2:]) for row in rows
+    )
+
+
+def skip_on_mysql(reason):
+    """For tests which depend on primary keys in ways relative_keys() can't fix."""
+    return unittest.skipIf(connection.vendor == "mysql", f"MySQL: {reason}")
+
+
+def mirror(nodes, using="secondary"):
+    """
+    Saves copies of ``nodes`` (parents first) with the same primary keys on
+    another database: the counters of two databases don't agree on MySQL,
+    and tests move or delete nodes there by the key of one from the other.
+    """
+    for node in nodes:
+        copy = type(node)(pk=node.pk, name=node.name, parent_id=node.parent_id)
+        copy.save(using=using)
+
+
+def replicated_genre_tree():
+    """The same tree on both databases, like on a primary and its replica."""
+    r = Genre.objects.create(name="r")
+    x = Genre.objects.create(name="x", parent=r)
+    y = Genre.objects.create(name="y", parent=r)
+    mirror([r, x, y])
+    return r, x, y
+
+
 @functools.cache
 def _sequence_reset_sql(alias):
     connection = connections[alias]
@@ -190,10 +231,13 @@ class TreeTestCase(TreeCheckMixin, TestCase):
         if not isinstance(tree2, str):
             tree2 = get_tree_details(tree2)
         tree2 = tree_details(tree2)
+        if connection.vendor == "mysql":
+            tree1, tree2 = relative_keys(tree1), relative_keys(tree2)
         return self.assertEqual(tree1, tree2, f"\n{tree1!r}\n != \n{tree2!r}")
 
 
 class DocTestTestCase(TreeTestCase):
+    @skip_on_mysql("compares primary keys")
     def test_run_doctest(self):
         import doctest
 
@@ -452,7 +496,8 @@ class ConcurrencyTestCase(TreeTestCase):
         ConcreteModel.objects.create(name="Apple", parent=fruit)
         ConcreteModel.objects.create(name="Pear", parent=fruit)
         ConcreteModel.objects.create(name="Tomato", parent=vegie)
-        ConcreteModel.objects.create(name="Carrot", parent=vegie)
+        carrot = ConcreteModel.objects.create(name="Carrot", parent=vegie)
+        self.fruit_pk, self.carrot_pk = fruit.pk, carrot.pk
 
         # sanity check
         self.assertTreeEqual(
@@ -473,7 +518,7 @@ class ConcurrencyTestCase(TreeTestCase):
         vegie.move_to(fruit)
 
     def _assert_modified_tree_state(self):
-        carrot = ConcreteModel.objects.get(id=6)
+        carrot = ConcreteModel.objects.get(pk=self.carrot_pk)
         self.assertTreeEqual([carrot], "6 2 1 2 5 6")
         self.assertTreeEqual(
             ConcreteModel.objects.all(),
@@ -488,7 +533,7 @@ class ConcurrencyTestCase(TreeTestCase):
         )
 
     def test_node_save_after_tree_restructuring(self):
-        carrot = ConcreteModel.objects.get(id=6)
+        carrot = ConcreteModel.objects.get(pk=self.carrot_pk)
 
         self._modify_tree()
 
@@ -501,7 +546,7 @@ class ConcurrencyTestCase(TreeTestCase):
         """
         Test that model is saved properly when passing update_fields
         """
-        carrot = ConcreteModel.objects.get(id=6)
+        carrot = ConcreteModel.objects.get(pk=self.carrot_pk)
 
         self._modify_tree()
 
@@ -512,7 +557,7 @@ class ConcurrencyTestCase(TreeTestCase):
 
         self._assert_modified_tree_state()
 
-        updated_carrot = ConcreteModel.objects.get(id=6)
+        updated_carrot = ConcreteModel.objects.get(pk=self.carrot_pk)
 
         self.assertEqual(updated_carrot.ghosts, carrot.ghosts)
         self.assertNotEqual(updated_carrot.name, carrot.name)
@@ -524,7 +569,7 @@ class ConcurrencyTestCase(TreeTestCase):
             carrot.ghosts = "Will not be updated"
             carrot.save(False, False, None, ["name"])
 
-            updated_carrot = ConcreteModel.objects.get(id=6)
+            updated_carrot = ConcreteModel.objects.get(pk=self.carrot_pk)
             self.assertNotEqual(updated_carrot.ghosts, carrot.ghosts)
             self.assertEqual(updated_carrot.name, carrot.name)
 
@@ -539,7 +584,7 @@ class ConcurrencyTestCase(TreeTestCase):
         Test for https://github.com/django-mptt/django-mptt/issues/384
         """
 
-        carrot = ConcreteModel.objects.get(id=6)
+        carrot = ConcreteModel.objects.get(pk=self.carrot_pk)
 
         # Why would you do it this way? Meh.
         carrot.save(False, False, None, None)
@@ -549,13 +594,13 @@ class ConcurrencyTestCase(TreeTestCase):
         ``save(update_fields=[])`` writes nothing and sends no signals, like
         Django's ``Model.save()``.
         """
-        carrot = ConcreteModel.objects.get(id=6)
+        carrot = ConcreteModel.objects.get(pk=self.carrot_pk)
         name = carrot.name
         before = get_tree_details(ConcreteModel.objects.all())
         carrot.name = "changed"
         # A move must not run its tree SQL either: the save won't write
         # parent_id.
-        carrot.parent = ConcreteModel.objects.get(id=1)
+        carrot.parent = ConcreteModel.objects.get(pk=self.fruit_pk)
         sent = []
 
         def receiver(**kwargs):
@@ -574,7 +619,7 @@ class ConcurrencyTestCase(TreeTestCase):
             post_save.disconnect(receiver, sender=ConcreteModel)
 
         self.assertEqual(sent, [])
-        self.assertEqual(ConcreteModel.objects.get(id=6).name, name)
+        self.assertEqual(ConcreteModel.objects.get(pk=self.carrot_pk).name, name)
         self.assertTreeEqual(ConcreteModel.objects.all(), before)
 
 
@@ -2910,7 +2955,7 @@ class CopyNodeTestCase(TreeTestCase):
             4 1 1 1 2 3
             5 1 1 1 4 5""",
         )
-        self.assertEqual(a.pk, 5)
+        self.assertEqual(a.pk, root.pk + 4)
 
     def test_copy_without_adding(self):
         # The older copy idiom only sets pk = None.
@@ -3721,7 +3766,7 @@ class DraggableMPTTAdminTestCase(TreeTestCase):
             "/admin/myapp/person/",
             {
                 "action": "delete_selected",
-                "_selected_action": [1],
+                "_selected_action": [p1.pk],
             },
         )
         if django.VERSION < (5, 2):
@@ -3732,7 +3777,7 @@ class DraggableMPTTAdminTestCase(TreeTestCase):
             "/admin/myapp/person/",
             {
                 "action": "delete_selected",
-                "_selected_action": [1],
+                "_selected_action": [p1.pk],
                 "post": "yes",
             },
         )
@@ -4231,13 +4276,12 @@ class NullableOrderedInsertion(TreeTestCase):
         # NULL is the smallest value, so it comes last in descending order,
         # also when it was there first.
         root = NullableDescOrderedInsertionModel.objects.create(name="A")
-        for name in (None, "A1", None, "B"):
+        null1, a1, null2, b = (
             NullableDescOrderedInsertionModel.objects.create(name=name, parent=root)
-        self.assertEqual(
-            [(n.pk, n.name) for n in root.get_children()],
-            # The NULLs in insertion order, like other equal values.
-            [(5, "B"), (3, "A1"), (2, None), (4, None)],
+            for name in (None, "A1", None, "B")
         )
+        # The NULLs in insertion order, like other equal values.
+        self.assertEqual(list(root.get_children()), [b, a1, null1, null2])
 
     def test_rebuild_keeps_null_order(self):
         # NULL is the smallest value, also for rebuild(), whatever the
@@ -4606,10 +4650,10 @@ class CustomTreeAttrNamesTests(TreeTestCase):
         self.assertEqual(records[0].work, root.work)
 
     def test_print_debug_info(self):
-        Node.objects.create()
+        node = Node.objects.create()
         with io.StringIO() as out:
             print_debug_info(Node.objects.all(), file=out)
-            self.assertIn("1,0,,1,1,2", out.getvalue())
+            self.assertIn(f"{node.pk},0,,1,1,2", out.getvalue())
 
 
 class MultiDatabaseTests(TreeTestCase):
@@ -4663,9 +4707,7 @@ class MultiDatabaseTests(TreeTestCase):
 
     def test_move_node_with_bound_manager(self):
         # Same rows in both databases, the node is from the default one.
-        for db in ("default", "secondary"):
-            for name in "ab":
-                Genre(name=name).save(using=db)
+        mirror([Genre.objects.create(name=name) for name in "ab"])
         a, default_b = Genre.objects.all()
         b = Genre.objects.using("secondary").get(name="b")
         manager = Genre.objects.db_manager("secondary")
@@ -5194,7 +5236,17 @@ class CheckTreeTests(TreeTestCase):
     check_trees = False
 
     def corrupt(self, pk, **fields):
-        Genre.objects.filter(pk=pk).update(**fields)
+        # MySQL checks foreign keys at once, not at commit like the others:
+        # test_dangling_parent restores its parent before that.
+        mysql = connection.vendor == "mysql"
+        with connection.cursor() as cursor:
+            if mysql:
+                cursor.execute("SET FOREIGN_KEY_CHECKS = 0")
+            try:
+                Genre.objects.filter(pk=pk).update(**fields)
+            finally:
+                if mysql:
+                    cursor.execute("SET FOREIGN_KEY_CHECKS = 1")
 
     def test_valid_trees(self):
         with self.assertNumQueries(1):
@@ -5468,13 +5520,7 @@ class DeleteTransactionDatabaseTests(TreeTestCase):
     databases = {"default", "secondary"}
 
     def test_refused_delete_of_unloaded_instance(self):
-        # The same tree on both databases, like on a primary and its replica.
-        for db in ("default", "secondary"):
-            root = Genre(name="r")
-            root.save(using=db)
-            x = Genre(name="x", parent=root)
-            x.save(using=db)
-            Genre(name="y", parent=root).save(using=db)
+        _, x, _ = replicated_genre_tree()
         ProtectedGenreRef.objects.create(genre=x)
         before = get_tree_details(Genre.objects.using("default").all())
 
@@ -5499,12 +5545,7 @@ class ReadReplicaWriteTests(TreeTestCase):
     databases = {"default", "secondary"}
 
     def setUp(self):
-        # The same tree on both databases, like on a primary and its replica.
-        for db in ("default", "secondary"):
-            r = Genre(name="r")
-            r.save(using=db)
-            Genre(name="x", parent=r).save(using=db)
-            Genre(name="y", parent=r).save(using=db)
+        replicated_genre_tree()
         self.replica_before = get_tree_details(Genre.objects.using("secondary").all())
 
     def get(self, name):
