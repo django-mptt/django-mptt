@@ -3376,6 +3376,20 @@ class DeferredAttributeTests(TreeTestCase):
                     [n.name for n in model.objects.filter(parent=root)], ["y", "x"]
                 )
 
+    def test_deferred_fields_not_saved(self):
+        # As in plain Django. They were loaded and written back.
+        node = Category.objects.create(name="a", category_uuid="old")
+        other = Category.objects.create(name="b")
+        for parent in (None, other):  # Without and with a move.
+            with self.subTest(parent=parent):
+                node = Category.objects.only("name", "parent").get(pk=node.pk)
+                node.parent = parent
+                with capture_signal(post_save, Category) as calls:
+                    node.save()
+                self.assertNotIn("category_uuid", calls[0]["update_fields"])
+                self.assertIn("category_uuid", node.get_deferred_fields())
+        self.assertEqual(Category.objects.get(pk=node.pk).category_uuid, "old")
+
     def test_deferred_field_saved_without_moving(self):
         root = OrderedInsertion.objects.create(name="root")
         a = OrderedInsertion.objects.create(name="a", parent=root)

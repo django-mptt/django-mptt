@@ -178,6 +178,11 @@ Next version
   ``only("name")`` a node could get ``lft`` and ``rght`` from before and after
   a change of the tree. Methods like ``get_ancestors()`` also need fewer
   queries for such nodes.
+- ``MPTTModel.save()`` of a node which isn't moved loaded all deferred fields
+  (``only()``, ``defer()``) and wrote them back, which could overwrite changes
+  made in between. They are now left out, as in plain Django and for moves,
+  also of the ``update_fields`` which ``pre_save`` and ``post_save`` receivers
+  get.
 - ``MPTTModel.refresh_from_db()`` without ``fields`` now drops the children
   cached by ``get_cached_trees()`` and ``{% recursetree %}``, like Django does
   with prefetched objects. ``get_children()`` returned the outdated ones.

@@ -951,14 +951,20 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             return self._mptt_saved
 
     def _get_user_field_names(self):
-        """Returns the list of user defined (i.e. non-mptt internal) field names."""
+        """
+        Returns the names of the user defined (i.e. non-mptt internal) fields
+        which are loaded, for ``save()``.
+        """
         # AutoFields are excluded by the primary_key check: Django requires
         # primary_key=True on them (system check fields.E100).
         internal_fields = self._mptt_meta.tree_fields
+        deferred_fields = self.get_deferred_fields()
         return [
             field.name
             for field in self._meta.concrete_fields
-            if field.name not in internal_fields and not field.primary_key
+            if field.name not in internal_fields
+            and not field.primary_key
+            and field.attname not in deferred_fields
         ]
 
     @contextlib.contextmanager
@@ -1259,29 +1265,21 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
 
             # Write only the user's fields, never the tree fields: the tree SQL
             # has written them, the instance's may be outdated.
+            if update_fields is None:
+                update_fields = self._get_user_field_names()
             if moved:
-                if update_fields is None:
-                    deferred_fields = self.get_deferred_fields()
-                    update_fields = [
-                        name
-                        for name in self._get_user_field_names()
-                        if self._meta.get_field(name).attname not in deferred_fields
-                    ]
-                elif parent_names.isdisjoint(update_fields):
+                if parent_names.isdisjoint(update_fields):
                     # The node moves because an order_insertion_by field is in
                     # update_fields. The move goes below the instance's parent,
                     # so that has to be written as well (#878).
                     update_fields = [*update_fields, opts.parent_attr]
-            else:
-                if update_fields is None:
-                    update_fields = self._get_user_field_names()
-                if not self.__dict__.pop("_mptt_parent_moved", False):
-                    # Not the parent either: without a move, an outdated
-                    # instance would put back its old parent while the tree
-                    # fields keep the position from the database (#878).
-                    update_fields = [
-                        name for name in update_fields if name not in parent_names
-                    ]
+            elif not self.__dict__.pop("_mptt_parent_moved", False):
+                # Not the parent either: without a move, an outdated instance
+                # would put back its old parent while the tree fields keep the
+                # position from the database (#878).
+                update_fields = [
+                    name for name in update_fields if name not in parent_names
+                ]
             if len(args) > 3:
                 args = (*args[:3], update_fields, *args[4:])
             else:
