@@ -14,6 +14,7 @@ from django.conf import settings
 from django.core import checks
 from django.db import models, router, transaction
 from django.db.backends.utils import truncate_name
+from django.db.models import F
 from django.db.models.base import ModelBase
 from django.db.models.query import Q
 from django.db.models.query_utils import DeferredAttribute
@@ -135,6 +136,25 @@ class MPTTOptions:
         """
         return (self.left_attr, self.right_attr, self.tree_id_attr, self.level_attr)
 
+    def order_insertion_by_ordering(self, model):
+        """
+        ``order_insertion_by`` for ``order_by()``. NULL is the smallest value,
+        as in ``insertion_target_filters()``: first in ascending, last in
+        descending order. SQLite and MySQL sort it like that anyway,
+        PostgreSQL and Oracle as the largest value. Only nullable fields get
+        the explicit placement, an index on the field may not serve it.
+        """
+        ordering = []
+        for name in self.order_insertion_by:
+            field_name = name.removeprefix("-")
+            if not model._meta.get_field(field_name).null:
+                ordering.append(name)
+            elif name.startswith("-"):
+                ordering.append(F(field_name).desc(nulls_last=True))
+            else:
+                ordering.append(F(field_name).asc(nulls_first=True))
+        return ordering
+
     # Helper methods for accessing tree attributes on models.
     def get_raw_field_value(self, instance, field_name):
         """
@@ -248,8 +268,8 @@ class MPTTOptions:
         # added through another instance), so always ask the database.
         if self.order_insertion_by:
             opts = node._mptt_meta
-            order_by = opts.order_insertion_by[:]
-            filters = self.insertion_target_filters(node, order_by)
+            filters = self.insertion_target_filters(node, opts.order_insertion_by)
+            order_by = opts.order_insertion_by_ordering(node.__class__)
             if parent:
                 filters = filters & Q(**{opts.parent_attr: parent})
                 # Fall back on tree ordering if multiple child nodes have

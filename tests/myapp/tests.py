@@ -4203,6 +4203,21 @@ class NullableOrderedInsertion(TreeTestCase):
         """,
         )
 
+    def test_rebuild_keeps_null_order(self):
+        # NULL is the smallest value, also for rebuild(), whatever the
+        # database's default (PostgreSQL sorts NULLs as the largest value).
+        for model, expected in (
+            (NullableOrderedInsertionModel, [None, "A1", "B"]),
+            (NullableDescOrderedInsertionModel, ["B", "A1", None]),
+        ):
+            with self.subTest(model=model.__name__):
+                root = model.objects.create(name="A")
+                for name in ("A1", None, "B"):
+                    model.objects.create(name=name, parent=root)
+                self.assertEqual([n.name for n in root.get_children()], expected)
+                model.objects.rebuild()
+                self.assertEqual([n.name for n in root.get_children()], expected)
+
     def test_null_in_multi_field_ordering(self):
         root = NullableMultiOrderModel.objects.create(name="root", size=0)
         for size in (5, 1, 3):

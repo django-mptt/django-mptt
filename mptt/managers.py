@@ -1036,14 +1036,14 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         opts = self.model._mptt_meta
         qs = self._mptt_filter(parent=None, **filters)
         if opts.order_insertion_by:
-            qs = qs.order_by(*opts.order_insertion_by)
+            qs = qs.order_by(*opts.order_insertion_by_ordering(self.model))
         return list(qs.only("pk", *self._rebuild_fields.values()))
 
     def _get_children(self, **filters):
         opts = self.model._mptt_meta
         qs = self._mptt_filter(parent__isnull=False, **filters)
         if opts.order_insertion_by:
-            qs = qs.order_by(*opts.order_insertion_by)
+            qs = qs.order_by(*opts.order_insertion_by_ordering(self.model))
 
         children = defaultdict(list)
         for child in qs.select_related(opts.parent_attr):

@@ -388,6 +388,12 @@ models, deliberately: projects rely on it to hide nodes.
   of shadowing the thread state (it used to raise `TypeError` from a wrong
   signature). The public `classproperty` / `classpropertytype` next to it
   were never usable and are removed.
+- **NULLs in `order_insertion_by` on PostgreSQL** — `insertion_target_filters()`
+  treats NULL as the smallest value; the queries picking the right sibling and
+  `rebuild()`'s used the database's sorting, NULLs last on PostgreSQL. All
+  sort by `MPTTOptions.order_insertion_by_ordering()` now, explicit
+  `nulls_first`/`nulls_last` for nullable fields only (an index on the field
+  may not serve it). Found by the first test run on PostgreSQL.
 
 ## Stale instances, #257 / #568 / #483 (fixed after 0.19)
 
