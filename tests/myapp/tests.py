@@ -6506,6 +6506,25 @@ class RefreshFromDbTests(TreeTestCase):
         node.save()
         self.assertXBelowA()
 
+    def test_deferred_tree_fields_are_loaded_together(self):
+        node = Genre.objects.only("name").get(pk=self.b.pk)
+        with self.assertNumQueries(1):
+            before = (node.tree_id, node.lft, node.rght, node.level)
+        self.assertEqual(before, (2, 1, 6, 0))
+
+        # Loaded one by one, lft and rght would be from different trees.
+        node = Genre.objects.only("name").get(pk=self.b.pk)
+        self.assertEqual(node.lft, 1)
+        Genre.objects.create(name="b2", parent=Genre.objects.get(pk=self.b.pk))
+        self.assertEqual(node.get_descendant_count(), 2)
+
+    def test_refreshing_tree_fields_keeps_unsaved_parent(self):
+        self.x.refresh_from_db()
+        self.x.parent = Genre.objects.get(pk=self.a.pk)
+        self.x.refresh_from_db(fields=["lft"])
+        self.x.save()
+        self.assertXBelowA()
+
     def test_loading_deferred_fields_is_no_move(self):
         node = MultiOrder.objects.create(
             name="x", size=1, date=datetime.date(2020, 1, 1)

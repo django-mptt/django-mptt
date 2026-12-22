@@ -1379,6 +1379,14 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
     delete.alters_data = True
 
     def refresh_from_db(self, using=None, fields=None, *args, **kwargs):
+        if fields is not None:
+            fields = list(fields)
+            tree_fields = self._mptt_meta.tree_fields
+            if not set(fields).isdisjoint(tree_fields):
+                # They only make sense together. Django loads deferred fields
+                # one by one; if the tree changes in between, lft and rght don't
+                # match. Not the parent: that would undo an unsaved change.
+                fields += [name for name in tree_fields if name not in fields]
         super().refresh_from_db(using, fields, *args, **kwargs)
         # The reloaded parent and order_insertion_by fields are the new
         # baseline for detecting moves in save() (#877); otherwise a node moved

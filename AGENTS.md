@@ -349,7 +349,8 @@ models, deliberately: projects rely on it to hide nodes.
   `DeferredAttribute` in `save()` may mean loaded or assigned. `save()` then
   compares with the stored value, one query. Not done:
   `only()` always loading these fields, it can't cover `select_related()` and
-  other managers.
+  other managers. Loading one tree field loads all four, they have to match;
+  never add the parent or order fields there, that would undo unsaved changes.
 - **`_classproperty`** — Read-only, class-level property for the per-thread
   flags `_mptt_updates_enabled` / `_mptt_is_tracking`. Keep its `__set__`:
   it makes it a data descriptor, so assigning on an instance raises instead

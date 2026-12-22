@@ -173,6 +173,11 @@ Next version
 - ``MPTTModel.save()`` ignored a new parent if the instance had been loaded
   without its parent (``only()``, ``defer()``) and the model has no
   ``order_insertion_by``.
+- ``MPTTModel.refresh_from_db()`` of one of the tree fields now reloads all four
+  of them. Django loads deferred fields through it, one by one, so after
+  ``only("name")`` a node could get ``lft`` and ``rght`` from before and after
+  a change of the tree. Methods like ``get_ancestors()`` also need fewer
+  queries for such nodes.
 - ``mptt.models.classproperty`` and ``mptt.models.classpropertytype`` are
   removed. They were unused, and unusable: using ``classproperty`` as a
   decorator raised ``TypeError: 'classpropertytype' object is not callable``.
