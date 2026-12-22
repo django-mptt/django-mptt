@@ -159,6 +159,15 @@ Next version
   left out children not matching the filter. ``rebuild(tree_id=...)`` now
   raises ``RuntimeError`` if several root nodes have that ``tree_id``, like
   ``partial_rebuild()``; it gave them the ids of the following trees.
+- ``TreeManager.delay_mptt_updates()`` now keeps the positions of nodes moved
+  or inserted next to or below other nodes in the block, e.g. with
+  ``move_to(target, "left")`` or just ``move_to(target)``. They ended up
+  somewhere among their siblings. Costs one more query per node, not for
+  models with ``order_insertion_by`` (#859).
+- ``move_to()``, ``insert_at()`` and the ``TreeManager`` methods
+  ``move_node()``, ``insert_node()`` and ``build_tree_nodes()`` now always raise
+  ``ValueError`` for an unknown ``position``. ``build_tree_nodes()`` treated it
+  as ``last-child``, the others ignored it if ``target`` was ``None``.
 - ``MPTTModel.refresh_from_db()`` didn't update the parent and
   ``order_insertion_by`` values ``save()`` compares against to detect a move.
   After a refresh of a node moved elsewhere in the meantime, ``save()`` moved
