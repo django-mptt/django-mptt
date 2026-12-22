@@ -96,6 +96,14 @@ pages link to a recipe instead of repeating it.
 
 The suite uses an in-memory SQLite database (`--keepdb` is set). A second
 in-memory SQLite database (`secondary`) is configured for multi-DB tests.
+With the tox factor `pg` both are PostgreSQL databases on one server, CI runs
+`py313-dj60-pg`. Tests must not depend on SQLite's habits:
+- Primary keys: SQLite reuses them after a rollback, PostgreSQL's sequences
+  don't. `TreeCheckMixin.run()` resets the sequences before every test, so
+  tests may still expect keys from 1; reset them after explicit ones too
+  (`reset_sequence()` in `doctests.txt`).
+- Order: without `ORDER BY` PostgreSQL returns updated rows in any order
+  (e.g. `Person`'s unordered manager), and it sorts NULLs last.
 
 ## Architecture
 

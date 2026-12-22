@@ -17,6 +17,7 @@ from django.contrib.admin.views.main import ChangeList
 from django.contrib.auth.models import Group, Permission, User
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.exceptions import PermissionDenied
+from django.core.management.color import no_style
 from django.db import IntegrityError, connection, connections, models, transaction
 from django.db.migrations.state import ModelState
 from django.db.models import Index, ProtectedError, Q, RestrictedError
@@ -127,11 +128,34 @@ def tree_details(text):
     return leading_whitespace_re.sub("", text.rstrip())
 
 
+@functools.cache
+def _sequence_reset_sql(alias):
+    connection = connections[alias]
+    # Only models with a table: tests define models of their own.
+    with connection.cursor() as cursor:
+        tables = connection.introspection.table_names(cursor)
+    models = [m for m in apps.get_models() if m._meta.db_table in tables]
+    return "\n".join(connection.ops.sequence_reset_sql(no_style(), models))
+
+
 class TreeCheckMixin:
     # Every test must leave valid trees behind; tests that break trees on
     # purpose set this to False. A mixin, so that TransactionTestCase
     # classes get the check too.
     check_trees = True
+
+    def run(self, result=None):
+        # Many tests expect primary keys counting from 1 for the rows they
+        # create. SQLite gives out max(pk) + 1, so a rolled back test frees
+        # its keys again; other databases' sequences keep counting. Reset them
+        # the same way, for every test, as setval() isn't rolled back. In
+        # run(): Django has loaded the fixtures and class data by then, and
+        # the setUp() methods of the test classes don't call super().
+        for alias in self.databases:
+            if sql := _sequence_reset_sql(alias):
+                with connections[alias].cursor() as cursor:
+                    cursor.execute(sql)
+        return super().run(result)
 
     def tearDown(self):
         if self.check_trees:
