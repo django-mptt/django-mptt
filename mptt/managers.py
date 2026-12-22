@@ -195,8 +195,6 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             min_attr,
             max_attr,
             opts.parent_attr,
-            # These fields are used by MPTTModel.update_mptt_cached_fields()
-            *[f.lstrip("-") for f in opts.order_insertion_by],
         )
 
         if not q:
@@ -912,9 +910,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         a move. That's the raw value of the parent link, not necessarily the
         parent's primary key (``to_field``).
         """
-        node._mptt_cached_fields[self.parent_attr] = (
-            node._mptt_meta.get_raw_field_value(node, self.parent_attr)
-        )
+        node._mptt_meta.update_mptt_cached_fields(node, [self.parent_attr])
 
     @delegate_manager
     def root_node(self, tree_id):
