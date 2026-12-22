@@ -50,6 +50,24 @@ risky. See `README.rst` and `docs/models.rst` for the documented caveats.
   "Next version" only, `make-release` bumps the headings. Dry run:
   `make-release --dry-run`.
 
+### Type hints
+
+- Only simple ones on the public API, none which need workarounds for type
+  checkers. `Literal` for known strings, see `Position` in `mptt/managers.py`.
+- Don't ship `py.typed`: mypy with django-stubs then reports errors in valid user
+  code (12 instead of 3 in an example project), mostly as it doesn't accept
+  another manager than `TreeManager` as `objects`. mypy users can opt in, see
+  "Use type hints" in `docs/recipes.rst`. `objects: Any` would help, but editors
+  would no longer know the methods of managers.
+- Methods returning querysets return the project's own queryset class, which type
+  checkers can't find out. The project may declare it, `MPTTModel[MyQuerySet]`;
+  otherwise it's `Any`, any other type would reject valid code. `_TypedModel`
+  and `__class_getitem__()` exist only for that. Wrong for proxies of models
+  with a filtering manager, they get a plain `TreeQuerySet`.
+- Don't promise `MPTTModel` where the user's model is returned (`TypeVar` or
+  `Any`), it doesn't have the fields of that model. The same for nodes passed to
+  methods projects override, their hints would be too narrow for it.
+
 ### Linting
 
 - CI installs an unpinned ruff and runs `ruff check`; new ruff releases can

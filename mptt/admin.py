@@ -1,5 +1,8 @@
+from __future__ import annotations
+
 import dataclasses
 import json
+from typing import TYPE_CHECKING, Any, Literal
 
 import django
 from django import forms, http
@@ -26,6 +29,10 @@ from js_asset import Script
 from mptt.exceptions import InvalidMove
 from mptt.forms import MPTTAdminForm, TreeNodeChoiceField
 from mptt.models import MPTTModel, TreeForeignKey
+
+
+if TYPE_CHECKING:
+    from django.http import HttpRequest
 
 
 try:
@@ -212,20 +219,32 @@ class DraggableMPTTAdmin(MPTTModelAdmin):
 
         return response
 
-    def get_data_before_update(self, request, cut_item, pasted_on):
+    def get_data_before_update(
+        self, request: HttpRequest, cut_item: Any, pasted_on: Any
+    ) -> dict[str, Any]:
         mptt_opts = self.model._mptt_meta
         mptt_fields = (mptt_opts.parent_attr, *mptt_opts.tree_fields)
         return {k: getattr(cut_item, k) for k in mptt_fields}
 
     def get_move_node_change_message(
-        self, request, cut_item, pasted_on, data_before_update
-    ):
+        self,
+        request: HttpRequest,
+        cut_item: Any,
+        pasted_on: Any,
+        data_before_update: dict[str, Any],
+    ) -> list[dict[str, Any]]:
         changed_fields = [
             k for k, v in data_before_update.items() if v != getattr(cut_item, k)
         ]
         return [{"changed": {"fields": changed_fields}}]
 
-    def move_node(self, request, cut_item, pasted_on, position):
+    def move_node(
+        self,
+        request: HttpRequest,
+        cut_item: Any,
+        pasted_on: Any,
+        position: Literal["last-child", "left", "right"],
+    ) -> None:
         """
         Move ``cut_item`` relative to ``pasted_on``. Override this to validate
         moves (raise ``InvalidMove`` with a message for the user) or to do

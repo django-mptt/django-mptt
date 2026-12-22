@@ -2,6 +2,10 @@
 Form components for working with trees.
 """
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
 from django import forms
 from django.forms.forms import NON_FIELD_ERRORS
 from django.utils.encoding import smart_str
@@ -10,6 +14,11 @@ from django.utils.translation import gettext_lazy as _
 
 from mptt.exceptions import InvalidMove
 from mptt.settings import DEFAULT_LEVEL_INDICATOR
+
+
+if TYPE_CHECKING:
+    from mptt.managers import Position
+    from mptt.models import MPTTModel
 
 
 __all__ = (
@@ -42,7 +51,7 @@ class TreeNodeChoiceFieldMixin:
         level = self._get_relative_level(obj)
         return mark_safe(conditional_escape(self.level_indicator) * min(100, level))
 
-    def label_from_instance(self, obj):
+    def label_from_instance(self, obj: Any) -> str:
         """
         Creates labels which represent the tree level of each node when
         generating option labels.
@@ -64,10 +73,10 @@ class TreeNodeMultipleChoiceField(
 class TreeNodePositionField(forms.ChoiceField):
     """A ChoiceField for specifying position relative to another node."""
 
-    FIRST_CHILD = "first-child"
-    LAST_CHILD = "last-child"
-    LEFT = "left"
-    RIGHT = "right"
+    FIRST_CHILD: Position = "first-child"
+    LAST_CHILD: Position = "last-child"
+    LEFT: Position = "left"
+    RIGHT: Position = "right"
 
     DEFAULT_CHOICES = (
         (FIRST_CHILD, _("First child")),
@@ -95,7 +104,7 @@ class MoveNodeForm(forms.Form):
     target = TreeNodeChoiceField(queryset=None)
     position = TreeNodePositionField()
 
-    def __init__(self, node, *args, **kwargs):
+    def __init__(self, node: MPTTModel, *args, **kwargs):
         """
         The ``node`` to be moved must be provided. The following keyword
         arguments are also accepted::
@@ -151,7 +160,7 @@ class MoveNodeForm(forms.Form):
         if position_choices:
             self.fields["position"].choices = position_choices
 
-    def save(self):
+    def save(self) -> MPTTModel:
         """
         Attempts to move the node using the selected target and
         position.

@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 from functools import reduce, wraps
+from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
 from django.core import checks
@@ -20,9 +21,34 @@ from django.utils.translation import gettext as _
 
 from mptt.compat import cached_field_value
 from mptt.fields import TreeForeignKey, TreeManyToManyField, TreeOneToOneField
-from mptt.managers import Position, TreeManager
+from mptt.managers import Position, TreeManager, _Method
 from mptt.signals import node_moved
 from mptt.utils import _get_tree_model
+
+
+if TYPE_CHECKING:
+    from typing import Generic
+
+    from typing_extensions import Self, TypeVar
+
+    # The queryset class of the model's manager, see MPTTModel.
+    _QuerySet = TypeVar("_QuerySet", bound=models.QuerySet, default=Any)
+
+    class _TypedModel(models.Model, Generic[_QuerySet]):
+        class Meta:
+            abstract = True
+
+else:
+    _QuerySet = None
+
+    class _TypedModel:
+        """
+        ``_TypedModel[...]`` is just Django's model. Not ``typing.Generic``: Django
+        would add that to the bases of the user's models in migrations.
+        """
+
+        def __class_getitem__(cls, queryset_class):
+            return models.Model
 
 
 __all__ = (
@@ -415,7 +441,7 @@ class MPTTModelBase(ModelBase):
         return cls
 
 
-def raise_if_unsaved(func):
+def raise_if_unsaved(func: _Method) -> _Method:
     @wraps(func)
     def _fn(self, *args, **kwargs):
         if self._state.adding:
@@ -428,15 +454,32 @@ def raise_if_unsaved(func):
     return _fn
 
 
-class MPTTModel(models.Model, metaclass=MPTTModelBase):
+class MPTTModel(_TypedModel[_QuerySet], metaclass=MPTTModelBase):
     """
     Base class for tree models.
+
+    ``MPTTModel[GenreQuerySet]`` tells type checkers which querysets methods like
+    ``get_children()`` return. It makes no difference at runtime.
     """
 
     class Meta:
         abstract = True
 
     objects = TreeManager()
+
+    # Added by the metaclass.
+    _tree_manager: TreeManager
+    # Added as well, unless MPTTMeta renames them. Any, as the model may have
+    # fields of its own with these names.
+    lft: Any
+    rght: Any
+    tree_id: Any
+    level: Any
+
+    if not TYPE_CHECKING:
+
+        def __class_getitem__(cls, queryset_class):
+            return cls
 
     def __init__(self, *args, **kwargs):
         if hasattr(self, "_check_no_testing_generators"):
@@ -583,7 +626,9 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         cls._threadlocal.mptt_delayed_tree_changes = new_changes
 
     @raise_if_unsaved
-    def get_ancestors(self, ascending=False, include_self=False):
+    def get_ancestors(
+        self, ascending: bool = False, include_self: bool = False
+    ) -> _QuerySet:
         """
         Creates a ``QuerySet`` containing the ancestors of this model
         instance.
@@ -643,7 +688,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         return qs
 
     @raise_if_unsaved
-    def get_family(self):
+    def get_family(self) -> _QuerySet:
         """
         Returns a ``QuerySet`` containing the ancestors, the model itself
         and the descendants, in tree order.
@@ -675,7 +720,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         return manager._tree_ordered(manager.filter(ancestors | descendants))
 
     @raise_if_unsaved
-    def get_children(self):
+    def get_children(self) -> _QuerySet:
         """
         Returns a ``QuerySet`` containing the immediate children of this
         model instance, in tree order.
@@ -700,7 +745,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             return tm._tree_ordered(tm._mptt_filter(parent=self))
 
     @raise_if_unsaved
-    def get_descendants(self, include_self=False):
+    def get_descendants(self, include_self: bool = False) -> _QuerySet:
         """
         Creates a ``QuerySet`` containing descendants of this model
         instance, in tree order.
@@ -729,7 +774,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             )
         )
 
-    def get_descendant_count(self):
+    def get_descendant_count(self) -> int:
         """
         Returns the number of descendants this model instance has.
         """
@@ -740,7 +785,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             return (self._mpttfield("right") - self._mpttfield("left") - 1) // 2
 
     @raise_if_unsaved
-    def get_leafnodes(self, include_self=False):
+    def get_leafnodes(self, include_self: bool = False) -> _QuerySet:
         """
         Creates a ``QuerySet`` containing leafnodes of this model
         instance, in tree order.
@@ -758,7 +803,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         )
 
     @raise_if_unsaved
-    def get_next_sibling(self, *filter_args, **filter_kwargs):
+    def get_next_sibling(self, *filter_args, **filter_kwargs) -> Self | None:
         """
         Returns this model instance's next sibling in the tree, or
         ``None`` if it doesn't have a next sibling.
@@ -766,7 +811,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         return self._get_sibling(True, filter_args, filter_kwargs)
 
     @raise_if_unsaved
-    def get_previous_sibling(self, *filter_args, **filter_kwargs):
+    def get_previous_sibling(self, *filter_args, **filter_kwargs) -> Self | None:
         """
         Returns this model instance's previous sibling in the tree, or
         ``None`` if it doesn't have a previous sibling.
@@ -803,7 +848,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         return qs.order_by(order if after else "-" + order).first()
 
     @raise_if_unsaved
-    def get_root(self):
+    def get_root(self) -> Self:
         """
         Returns the root node of this model instance's tree.
         """
@@ -816,7 +861,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         ).get()
 
     @raise_if_unsaved
-    def get_siblings(self, include_self=False):
+    def get_siblings(self, include_self: bool = False) -> _QuerySet:
         """
         Creates a ``QuerySet`` containing siblings of this model
         instance. Root nodes are considered to be siblings of other root
@@ -835,7 +880,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             queryset = queryset.exclude(pk=self.pk)
         return self._db_tree_manager._tree_ordered(queryset)
 
-    def get_level(self):
+    def get_level(self) -> int:
         """
         Returns the level of this node (distance from root)
         """
@@ -867,21 +912,21 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             refresh_target=refresh_target,
         )
 
-    def is_child_node(self):
+    def is_child_node(self) -> bool:
         """
         Returns ``True`` if this model instance is a child node, ``False``
         otherwise.
         """
         return not self.is_root_node()
 
-    def is_leaf_node(self):
+    def is_leaf_node(self) -> bool:
         """
         Returns ``True`` if this model instance is a leaf node (it has no
         children), ``False`` otherwise.
         """
         return not self.get_descendant_count()
 
-    def is_root_node(self):
+    def is_root_node(self) -> bool:
         """
         Returns ``True`` if this model instance is a root node,
         ``False`` otherwise.
@@ -893,7 +938,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         )
 
     @raise_if_unsaved
-    def is_descendant_of(self, other, include_self=False):
+    def is_descendant_of(self, other: MPTTModel, include_self: bool = False) -> bool:
         """
         Returns ``True`` if this model is a descendant of the given node,
         ``False`` otherwise.
@@ -915,7 +960,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             )
 
     @raise_if_unsaved
-    def is_ancestor_of(self, other, include_self=False):
+    def is_ancestor_of(self, other: MPTTModel, include_self: bool = False) -> bool:
         """
         Returns ``True`` if this model is an ancestor of the given node,
         ``False`` otherwise.
@@ -1005,7 +1050,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                 cls._threadlocal.mptt_delayed_tree_changes = tracked
             raise
 
-    def save(self, *args, **kwargs):
+    def save(self, *args, **kwargs) -> None:
         """
         If this is a new node, sets tree fields up before it is inserted
         into the database, making room in the tree structure as necessary,
@@ -1333,7 +1378,7 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         super().save(*args, **kwargs)
         return moved
 
-    def delete(self, *args, **kwargs):
+    def delete(self, *args, **kwargs) -> tuple[int, dict[str, int]]:
         """Calling ``delete`` on a node will delete it as well as its full
         subtree, as opposed to reattaching all the subnodes to its parent node.
 

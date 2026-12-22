@@ -3,12 +3,24 @@ Utilities for working with lists of model instances which represent
 trees.
 """
 
+from __future__ import annotations
+
 import copy
 import csv
 import itertools
 import sys
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from django.utils.translation import gettext as _
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Iterator
+    from typing import TextIO
+
+    from django.db.models import Model, QuerySet
+
+    from mptt.models import MPTTModel
 
 
 __all__ = (
@@ -18,8 +30,13 @@ __all__ = (
     "tree_item_iterator",
 )
 
+_T = TypeVar("_T")
+_Node = TypeVar("_Node", bound="MPTTModel")
 
-def previous_current_next(items):
+
+def previous_current_next(
+    items: Iterable[_T],
+) -> Iterator[tuple[_T | None, _T, _T | None]]:
     """
     From http://www.wordaligned.org/articles/zippy-triples-served-with-python
 
@@ -39,7 +56,11 @@ def previous_current_next(items):
     return zip(prev, cur, nex)
 
 
-def tree_item_iterator(items, ancestors=False, callback=str):
+def tree_item_iterator(
+    items: Iterable[_Node],
+    ancestors: bool = False,
+    callback: Callable[[_Node], Any] = str,
+) -> Iterator[tuple[_Node, dict[str, Any]]]:
     """
     Given a list of tree items, iterates over the list, generating
     two-tuples of the current tree item and a ``dict`` containing
@@ -122,13 +143,13 @@ def tree_item_iterator(items, ancestors=False, callback=str):
 
 
 def drilldown_tree_for_node(
-    node,
-    rel_cls=None,
-    rel_field=None,
-    count_attr=None,
-    cumulative=False,
-    all_descendants=False,
-):
+    node: _Node,
+    rel_cls: type[Model] | None = None,
+    rel_field: str | None = None,
+    count_attr: str | None = None,
+    cumulative: bool = False,
+    all_descendants: bool = False,
+) -> Iterator[_Node]:
     """
     Creates a drilldown tree for the given node. A drilldown tree
     consists of a node's ancestors, itself and its immediate children
@@ -165,7 +186,7 @@ def drilldown_tree_for_node(
     return itertools.chain(node.get_ancestors(), [node], children)
 
 
-def print_debug_info(qs, file=None):
+def print_debug_info(qs: QuerySet, file: TextIO | None = None) -> None:
     """
     Given an mptt queryset, prints some debug information to stdout.
     Use this when things go wrong.
@@ -210,7 +231,7 @@ def _get_tree_model(model_class):
     return None
 
 
-def get_cached_trees(queryset):
+def get_cached_trees(queryset: Iterable[_Node]) -> list[_Node]:
     """
     Cache the parents and children on a queryset of MPTT instances.
     Args:
