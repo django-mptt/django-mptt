@@ -127,7 +127,7 @@ class MPTTOptions:
         field = instance._meta.get_field(field_name)
         setattr(instance, field.attname, value)
 
-    def update_mptt_cached_fields(self, instance):
+    def update_mptt_cached_fields(self, instance, fields=None):
         """
         Caches (in an instance._mptt_cached_fields dict) the original values of:
          - parent pk
@@ -135,8 +135,12 @@ class MPTTOptions:
 
         These are used in save() to determine if the relevant fields have changed,
         so that the MPTT fields need to be updated.
+
+        With ``fields`` (names or attnames) only the values of these are updated.
         """
-        instance._mptt_cached_fields = {}
+        # The dict doesn't exist yet if a post_init handler loads a deferred field.
+        if fields is None or not hasattr(instance, "_mptt_cached_fields"):
+            instance._mptt_cached_fields = {}
         field_names = {self.parent_attr}
         if self.order_insertion_by:
             for f in self.order_insertion_by:
@@ -145,19 +149,17 @@ class MPTTOptions:
                 field_names.add(f)
         deferred_fields = instance.get_deferred_fields()
         for field_name in field_names:
-            if deferred_fields:
-                field = instance._meta.get_field(field_name)
-                if (
-                    field.attname in deferred_fields
-                    and field.attname not in instance.__dict__
-                ):
-                    # deferred attribute (i.e. via .only() or .defer())
-                    # It'd be silly to cache this (that'd do a database query)
-                    # Instead, we mark it as a deferred attribute here, then
-                    # assume it hasn't changed during save(), unless it's no
-                    # longer deferred.
-                    instance._mptt_cached_fields[field_name] = DeferredAttribute
-                    continue
+            field = instance._meta.get_field(field_name)
+            if fields is not None and {field.name, field.attname}.isdisjoint(fields):
+                continue
+            if field.attname in deferred_fields:
+                # deferred attribute (i.e. via .only() or .defer())
+                # It'd be silly to cache this (that'd do a database query)
+                # Instead, we mark it as a deferred attribute here, then
+                # assume it hasn't changed during save(), unless it's no
+                # longer deferred.
+                instance._mptt_cached_fields[field_name] = DeferredAttribute
+                continue
             instance._mptt_cached_fields[field_name] = self.get_raw_field_value(
                 instance, field_name
             )
@@ -949,14 +951,20 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
             return self._mptt_saved
 
     def _get_user_field_names(self):
-        """Returns the list of user defined (i.e. non-mptt internal) field names."""
+        """
+        Returns the names of the user defined (i.e. non-mptt internal) fields
+        which are loaded, for ``save()``.
+        """
         # AutoFields are excluded by the primary_key check: Django requires
         # primary_key=True on them (system check fields.E100).
         internal_fields = self._mptt_meta.tree_fields
+        deferred_fields = self.get_deferred_fields()
         return [
             field.name
             for field in self._meta.concrete_fields
-            if field.name not in internal_fields and not field.primary_key
+            if field.name not in internal_fields
+            and not field.primary_key
+            and field.attname not in deferred_fields
         ]
 
     @contextlib.contextmanager
@@ -1153,18 +1161,23 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         other fields does, else ``None``.
         """
         opts = self._mptt_meta
-        old_parent_id = self._mptt_cached_fields[opts.parent_attr]
-        if old_parent_id is not DeferredAttribute and old_parent_id != parent_id:
+        cached = self._mptt_cached_fields
+        # Fields which still aren't loaded haven't been changed.
+        loaded = [
+            name
+            for name in cached
+            if self._meta.get_field(name).attname not in deferred_fields
+        ]
+        # The original value is unknown if a deferred field was assigned, or
+        # loaded without refresh_from_db() (FETCH_PEERS). Use the stored one.
+        unknown = [name for name in loaded if cached[name] is DeferredAttribute]
+        if unknown:
+            queryset = type(self)._base_manager.using(self._state.db)
+            cached.update(queryset.filter(pk=self.pk).values(*unknown).first() or {})
+        if cached[opts.parent_attr] != parent_id:
             return "parent"
-        if len(self._mptt_cached_fields) > 1:
-            for field_name, old_value in self._mptt_cached_fields.items():
-                if old_value is DeferredAttribute:
-                    if self._meta.get_field(field_name).attname in deferred_fields:
-                        # Still deferred, so it hasn't been changed.
-                        continue
-                    return "order"
-                if old_value != opts.get_raw_field_value(self, field_name):
-                    return "order"
+        if any(cached[name] != opts.get_raw_field_value(self, name) for name in loaded):
+            return "order"
         return None
 
     def _mptt_save(self, args, kwargs, _tm, existing, change):
@@ -1252,29 +1265,21 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
 
             # Write only the user's fields, never the tree fields: the tree SQL
             # has written them, the instance's may be outdated.
+            if update_fields is None:
+                update_fields = self._get_user_field_names()
             if moved:
-                if update_fields is None:
-                    deferred_fields = self.get_deferred_fields()
-                    update_fields = [
-                        name
-                        for name in self._get_user_field_names()
-                        if self._meta.get_field(name).attname not in deferred_fields
-                    ]
-                elif parent_names.isdisjoint(update_fields):
+                if parent_names.isdisjoint(update_fields):
                     # The node moves because an order_insertion_by field is in
                     # update_fields. The move goes below the instance's parent,
                     # so that has to be written as well (#878).
                     update_fields = [*update_fields, opts.parent_attr]
-            else:
-                if update_fields is None:
-                    update_fields = self._get_user_field_names()
-                if not self.__dict__.pop("_mptt_parent_moved", False):
-                    # Not the parent either: without a move, an outdated
-                    # instance would put back its old parent while the tree
-                    # fields keep the position from the database (#878).
-                    update_fields = [
-                        name for name in update_fields if name not in parent_names
-                    ]
+            elif not self.__dict__.pop("_mptt_parent_moved", False):
+                # Not the parent either: without a move, an outdated instance
+                # would put back its old parent while the tree fields keep the
+                # position from the database (#878).
+                update_fields = [
+                    name for name in update_fields if name not in parent_names
+                ]
             if len(args) > 3:
                 args = (*args[:3], update_fields, *args[4:])
             else:
@@ -1370,6 +1375,29 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         return result
 
     delete.alters_data = True
+
+    def refresh_from_db(self, using=None, fields=None, *args, **kwargs):
+        if fields is not None:
+            fields = list(fields)
+            tree_fields = self._mptt_meta.tree_fields
+            if not set(fields).isdisjoint(tree_fields):
+                # They only make sense together. Django loads deferred fields
+                # one by one; if the tree changes in between, lft and rght don't
+                # match. Not the parent: that would undo an unsaved change.
+                fields += [name for name in tree_fields if name not in fields]
+        super().refresh_from_db(using, fields, *args, **kwargs)
+        # The reloaded parent and order_insertion_by fields are the new
+        # baseline for detecting moves in save() (#877); otherwise a node moved
+        # by someone else since it was loaded would be moved again, or, moved
+        # back, not moved at all. Fields not reloaded keep their cached value,
+        # so an unsaved change to them is still recognised. Django also loads
+        # deferred fields through here, which makes them a real baseline.
+        self._mptt_meta.update_mptt_cached_fields(self, fields)
+        if fields is None:
+            # Set by get_cached_trees(), like Django's prefetched objects.
+            self.__dict__.pop("_cached_children", None)
+
+    refresh_from_db.alters_data = True
 
     def _mptt_refresh_fields(self, fields, *others, own_fields=(), using=None):
         """

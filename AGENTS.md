@@ -89,8 +89,9 @@ Key invariants:
 
 - `lft` < `rght`, and descendants' lft/rght are strictly within the parent's range.
 - `tree_id` groups root nodes; a whole subtree shares a tree_id.
-- `_mptt_cached_fields` (populated in `__init__` and refreshed after `save()`)
-  stores the pre-save values of `parent` and all `order_insertion_by` fields.
+- `_mptt_cached_fields` (populated in `__init__`, refreshed after `save()` and
+  by `refresh_from_db()`) stores the pre-save values of `parent` and all
+  `order_insertion_by` fields.
   They only tell `save()` _whether_ the user wants a move. Where the node is
   now (tree fields, old parent) always comes from the database, for the node,
   the new parent and the target, also inside `delay_mptt_updates()`. Never
@@ -337,6 +338,19 @@ models, deliberately: projects rely on it to hide nodes.
   gaps). So there's the check `mptt.W001`. A warning, not an error: InvenTree
   uses `SET_NULL` and moves the children itself. Only the tree's own parent
   field counts, other tree foreign keys (django-wiki's `moved_to`) are fine.
+- **`refresh_from_db()` and `_mptt_cached_fields` (#877)** — The cached
+  parent / `order_insertion_by` values weren't updated by a refresh, so
+  `save()` compared against values from before. `MPTTModel.refresh_from_db()`
+  now updates them, but only for the fields actually reloaded: an unsaved
+  change to a field that wasn't refreshed must still count as a move. Django
+  loads deferred fields through `refresh_from_db(fields=[attname])`, which
+  also fixes the spurious move after loading a deferred field. Not with
+  `FETCH_PEERS` (Django 6.1) though, so a cached value which is still
+  `DeferredAttribute` in `save()` may mean loaded or assigned. `save()` then
+  compares with the stored value, one query. Not done:
+  `only()` always loading these fields, it can't cover `select_related()` and
+  other managers. Loading one tree field loads all four, they have to match;
+  never add the parent or order fields there, that would undo unsaved changes.
 - **`_classproperty`** — Read-only, class-level property for the per-thread
   flags `_mptt_updates_enabled` / `_mptt_is_tracking`. Keep its `__set__`:
   it makes it a data descriptor, so assigning on an instance raises instead

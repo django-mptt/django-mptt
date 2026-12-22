@@ -51,6 +51,7 @@ class Generator:
     - ``("create", node, parent ref or None, name)``
     - ``("insert", node, target ref or None, position, name)``
     - ``("load", ref)``: replace the instance by a fresh one
+    - ``("load_deferred", ref)``: the same, but only the name is loaded
     - ``("refresh", ref)``: ``refresh_from_db()``
     - ``("save", ref, parent ref, None or KEEP, name or KEEP, update_fields)``
     - ``("move", ref, target ref or None, position)``
@@ -92,8 +93,17 @@ class Generator:
 
     def op(self):
         kind = self.random.choices(
-            ["save", "move", "load", "refresh", "create", "insert", "delete"],
-            [40, 20, 12, 4, 10, 6, 8],
+            [
+                "save",
+                "move",
+                "load",
+                "load_deferred",
+                "refresh",
+                "create",
+                "insert",
+                "delete",
+            ],
+            [40, 20, 9, 6, 4, 10, 6, 8],
         )[0]
         if kind == "create":
             return self.create()
@@ -179,6 +189,7 @@ class Runner:
             InvalidMove,
             ObjectDoesNotExist,
             DatabaseError,
+            AttributeError,
             TypeError,
             ValueError,
         ) as e:
@@ -245,18 +256,23 @@ class Runner:
         self.add(node, instance)
         return instance, *self.expected_place(target, position)
 
-    def do_load(self, ref):
+    def do_load(self, ref, deferred=False):
         instance = self.get(ref)
         if instance is not None:
-            self.instances[ref] = self.model._base_manager.get(pk=instance.pk)
+            queryset = self.model._base_manager.all()
+            if deferred:
+                queryset = queryset.only("name")
+            self.instances[ref] = queryset.get(pk=instance.pk)
             self.seen[ref] = self.writes
+
+    def do_load_deferred(self, ref):
+        self.do_load(ref, deferred=True)
 
     def do_refresh(self, ref):
         instance = self.get(ref)
         if instance is not None:
             instance.refresh_from_db()
-            # Documented: save() still compares with the values from before.
-            self.seen.pop(ref, None)
+            self.seen[ref] = self.writes
 
     def do_save(self, ref, parent, name, update_fields):
         # Saving a deleted instance is fine, it's inserted again.
@@ -378,6 +394,8 @@ class Runner:
             return  # Like Django: unsaved parent, update_fields when deleted.
         if isinstance(e, DatabaseError) and "did not affect any rows" in str(e):
             return
+        if isinstance(e, AttributeError) and "retrieve deferred field" in str(e):
+            return  # Like Django: deleted, so the rest can't be loaded any more.
         raise Failure(f"{kind} raised {type(e).__name__}", str(e))
 
     def check_place(self, kind, instance, parent_id, position):

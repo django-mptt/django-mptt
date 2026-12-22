@@ -1,4 +1,5 @@
 import contextlib
+import datetime
 import functools
 import io
 import os
@@ -54,6 +55,7 @@ from myapp.models import (
     GameReview,
     Genre,
     Item,
+    MultiOrder,
     MultipleManagerModel,
     MultiTableInheritanceA1,
     MultiTableInheritanceA2,
@@ -81,7 +83,7 @@ from mptt.managers import TreeManager
 from mptt.models import MPTTModel, TreeForeignKey
 from mptt.signals import node_moved
 from mptt.templatetags.mptt_tags import cache_tree_children
-from mptt.utils import print_debug_info
+from mptt.utils import get_cached_trees, print_debug_info
 
 
 def get_tree_details(nodes):
@@ -3320,15 +3322,73 @@ class DeferredAttributeTests(TreeTestCase):
 
         with self.assertNumQueries(1):
             obj.name
-        with self.assertNumQueries(6):
-            # 2 queries for the transaction around the tree writes (#871),
-            # 1 query to refresh MPTT tree fields (stale-instance safety, #687)
-            # 1 query to find ordered insertion target
-            # 1 query to find rightmost sibling (fallback, no target found)
-            # 1 update query
+        with self.assertNumQueries(1):
+            # Loading the deferred name made it the baseline (#877), so the
+            # node isn't moved: only the UPDATE.
             obj.save()
 
         self.assertEqual(obj._mptt_cached_fields["name"], "a")
+
+    def test_deferred_parent_assigned(self):
+        # The change was lost if the parent hadn't been loaded before.
+        for model in (Genre, OrderedInsertion):
+            a = model.objects.create(name="a-root")
+            b = model.objects.create(name="b-root")
+            pk = model.objects.create(name="x", parent=a).pk
+            for parent in (b, None, a):
+                with self.subTest(model=model.__name__, parent=parent):
+                    node = model.objects.only("name").get(pk=pk)
+                    node.parent = parent
+                    with capture_signal(node_moved, model) as calls:
+                        node.save()
+                    self.assertEqual(len(calls), 1)
+                    self.assertEqual(model.objects.get(pk=pk).parent, parent)
+                    self.assertEqual(model.objects.check_tree(), [])
+
+    def test_deferred_parent_assigned_unchanged(self):
+        root = Genre.objects.create(name="root")
+        for name in "ab":
+            Genre.objects.create(name=name, parent=root)
+        node = Genre.objects.only("name").get(name="a")
+        node.parent = root
+        with capture_signal(node_moved, Genre) as calls:
+            node.save()
+        self.assertEqual(calls, [])
+        self.assertEqual([n.name for n in Genre.objects.all()], ["root", "a", "b"])
+
+    @unittest.skipUnless(hasattr(models, "FETCH_PEERS"), "Django 6.1")
+    def test_deferred_fields_loaded_for_all_peers(self):
+        # Django doesn't call refresh_from_db() then, the fields must not be
+        # taken for changed ones.
+        for model in (Genre, OrderedInsertion):
+            root = model.objects.create(name="root")
+            for name in "yx":  # Not in order_insertion_by order.
+                model.objects.create(name=name, parent=root)
+            model.objects.get(name="y").move_to(model.objects.get(name="x"), "left")
+            queryset = model.objects.fetch_mode(models.FETCH_PEERS).only("id")
+            nodes = list(queryset.filter(parent=root))
+            with self.subTest(model=model.__name__):
+                self.assertEqual([node.name for node in nodes], ["y", "x"])
+                with capture_signal(node_moved, model) as calls:
+                    nodes[0].save()
+                self.assertEqual(calls, [])
+                self.assertEqual(
+                    [n.name for n in model.objects.filter(parent=root)], ["y", "x"]
+                )
+
+    def test_deferred_fields_not_saved(self):
+        # As in plain Django. They were loaded and written back.
+        node = Category.objects.create(name="a", category_uuid="old")
+        other = Category.objects.create(name="b")
+        for parent in (None, other):  # Without and with a move.
+            with self.subTest(parent=parent):
+                node = Category.objects.only("name", "parent").get(pk=node.pk)
+                node.parent = parent
+                with capture_signal(post_save, Category) as calls:
+                    node.save()
+                self.assertNotIn("category_uuid", calls[0]["update_fields"])
+                self.assertIn("category_uuid", node.get_deferred_fields())
+        self.assertEqual(Category.objects.get(pk=node.pk).category_uuid, "old")
 
     def test_deferred_field_saved_without_moving(self):
         root = OrderedInsertion.objects.create(name="root")
@@ -3361,7 +3421,8 @@ class DeferredAttributeTests(TreeTestCase):
         with self.assertNumQueries(0):
             obj.name = "b"
 
-        with self.assertNumQueries(6):
+        with self.assertNumQueries(7):
+            # 1 query for the original name, it is compared with the new one,
             # 2 queries for the transaction around the tree writes (#871),
             # 1 query to refresh MPTT tree fields (stale-instance safety, #687)
             # 1 query to find ordered insertion target
@@ -6383,3 +6444,129 @@ class ParentOnDeleteCheckTests(TreeTestCase):
             list(Genre.objects.values_list("name", "parent__name")),
             [("a", None), ("a1", "a"), ("b", None), ("b1", "b")],
         )
+
+
+class RefreshFromDbTests(TreeTestCase):
+    """
+    ``refresh_from_db()`` updates the parent and ``order_insertion_by``
+    values ``save()`` compares against to detect a move (#877).
+    """
+
+    def setUp(self):
+        self.a = Genre.objects.create(name="a")
+        self.b = Genre.objects.create(name="b")
+        self.b1 = Genre.objects.create(name="b1", parent=self.b)
+        x = Genre.objects.create(name="x", parent=self.a)
+        # Loaded below a, then moved in front of b1 through another instance.
+        self.x = Genre.objects.get(pk=x.pk)
+        Genre.objects.get(pk=x.pk).move_to(Genre.objects.get(pk=self.b1.pk), "left")
+
+    def assertXBelowB(self):
+        self.assertTreeEqual(
+            Genre.objects.all(),
+            f"""
+            {self.a.pk} - 1 0 1 2
+            {self.b.pk} - 2 0 1 6
+            {self.x.pk} {self.b.pk} 2 1 2 3
+            {self.b1.pk} {self.b.pk} 2 1 4 5""",
+        )
+
+    def assertXBelowA(self):
+        self.assertTreeEqual(
+            Genre.objects.all(),
+            f"""
+            {self.a.pk} - 1 0 1 4
+            {self.x.pk} {self.a.pk} 1 1 2 3
+            {self.b.pk} - 2 0 1 4
+            {self.b1.pk} {self.b.pk} 2 1 2 3""",
+        )
+
+    def test_save_after_refresh_does_not_move_again(self):
+        self.x.refresh_from_db()
+        self.x.name = "x2"
+        self.x.save()
+        self.assertXBelowB()
+
+    def test_move_back_after_refresh(self):
+        self.x.refresh_from_db()
+        self.x.parent = Genre.objects.get(pk=self.a.pk)
+        self.x.save()
+        self.assertXBelowA()
+
+    def test_parent_change_kept_when_not_refreshed(self):
+        self.x.refresh_from_db()
+        self.x.parent = Genre.objects.get(pk=self.a.pk)
+        self.x.refresh_from_db(fields=["name"])
+        self.x.save()
+        self.assertXBelowA()
+
+    def test_positional_arguments_passed_on(self):
+        self.x.refresh_from_db("default", ["parent"])
+        self.x.name = "x2"
+        self.x.save()
+        self.assertXBelowB()
+
+    def test_post_init_handler_loading_a_deferred_field(self):
+        # It runs before the instance has its cached values.
+        def receiver(instance, **kwargs):
+            instance.name
+
+        post_init.connect(receiver, sender=Genre)
+        try:
+            node = Genre.objects.only("parent").get(pk=self.x.pk)
+        finally:
+            post_init.disconnect(receiver, sender=Genre)
+        node.parent = Genre.objects.get(pk=self.a.pk)
+        node.save()
+        self.assertXBelowA()
+
+    def test_deferred_tree_fields_are_loaded_together(self):
+        node = Genre.objects.only("name").get(pk=self.b.pk)
+        with self.assertNumQueries(1):
+            before = (node.tree_id, node.lft, node.rght, node.level)
+        self.assertEqual(before, (2, 1, 6, 0))
+
+        # Loaded one by one, lft and rght would be from different trees.
+        node = Genre.objects.only("name").get(pk=self.b.pk)
+        self.assertEqual(node.lft, 1)
+        Genre.objects.create(name="b2", parent=Genre.objects.get(pk=self.b.pk))
+        self.assertEqual(node.get_descendant_count(), 2)
+
+    def test_refreshing_tree_fields_keeps_unsaved_parent(self):
+        self.x.refresh_from_db()
+        self.x.parent = Genre.objects.get(pk=self.a.pk)
+        self.x.refresh_from_db(fields=["lft"])
+        self.x.save()
+        self.assertXBelowA()
+
+    def test_cached_children_dropped(self):
+        def names(node):
+            return [child.name for child in node.get_children()]
+
+        _, b = get_cached_trees(Genre.objects.defer("name"))
+        self.assertEqual(names(b), ["x", "b1"])
+        Genre.objects.create(name="b2", parent=Genre.objects.get(pk=b.pk))
+        # Loading a deferred field must not throw the cached tree away.
+        with self.assertNumQueries(1):
+            self.assertEqual(b.name, "b")
+        with self.assertNumQueries(0):
+            b.get_children()[0]
+        b.refresh_from_db()
+        self.assertEqual(names(b), ["x", "b1", "b2"])
+
+    def test_loading_deferred_fields_is_no_move(self):
+        node = MultiOrder.objects.create(
+            name="x", size=1, date=datetime.date(2020, 1, 1)
+        )
+        node = MultiOrder.objects.only("name").get(pk=node.pk)
+        calls = []
+
+        def receiver(**kwargs):
+            calls.append(kwargs)
+
+        node_moved.connect(receiver, sender=MultiOrder)
+        try:
+            node.save()
+        finally:
+            node_moved.disconnect(receiver, sender=MultiOrder)
+        self.assertEqual(calls, [])
