@@ -6426,25 +6426,6 @@ class ParentOnDeleteCheckTests(TreeTestCase):
         self.assertEqual(self.warnings(CheckedChild), [])
         self.assertEqual(self.warnings(CheckedProxy), [])
 
-    def test_documented_way_to_keep_the_children(self):
-        root = Genre.objects.create(name="root")
-        node = Genre.objects.create(name="node", parent=root)
-        for name in "ab":
-            child = Genre.objects.create(name=name, parent=node)
-            Genre.objects.create(name=name + "1", parent=child)
-
-        for name in ("node", "root"):
-            node = Genre.objects.get(name=name)
-            for child in node.get_children():
-                child.parent = node.parent
-                child.save()
-            node.delete()
-            self.assertEqual(Genre.objects.check_tree(), [])
-        self.assertEqual(
-            list(Genre.objects.values_list("name", "parent__name")),
-            [("a", None), ("a1", "a"), ("b", None), ("b1", "b")],
-        )
-
 
 class RefreshFromDbTests(TreeTestCase):
     """
@@ -6570,3 +6551,120 @@ class RefreshFromDbTests(TreeTestCase):
         finally:
             node_moved.disconnect(receiver, sender=MultiOrder)
         self.assertEqual(calls, [])
+
+
+class RecipeTests(TreeTestCase):
+    """
+    The code in ``docs/recipes.rst``, keep them in sync.
+    """
+
+    databases = {"default", "secondary"}
+
+    def create_trees(self, using="default"):
+        genres = Genre.objects.db_manager(using)
+        for name in "ab":
+            root = genres.create(name=name)
+            for number in "12":
+                genres.create(name=name + number, parent=root)
+
+    def assertGenres(self, expected, using="default"):
+        genres = Genre.objects.db_manager(using)
+        self.assertEqual(list(genres.values_list("name", "parent__name")), expected)
+        self.assertEqual(genres.check_tree(), [])
+
+    def test_delete_but_keep_children(self):
+        root = Genre.objects.create(name="root")
+        node = Genre.objects.create(name="node", parent=root)
+        for name in "ab":
+            child = Genre.objects.create(name=name, parent=node)
+            Genre.objects.create(name=name + "1", parent=child)
+
+        for name in ("node", "root"):
+            node = Genre.objects.get(name=name)
+            for child in node.get_children():
+                child.parent = node.parent
+                child.save()
+            node.delete()
+            self.assertEqual(Genre.objects.check_tree(), [])
+        self.assertEqual(
+            list(Genre.objects.values_list("name", "parent__name")),
+            [("a", None), ("a1", "a"), ("b", None), ("b1", "b")],
+        )
+
+    def test_delete_many(self):
+        self.create_trees()
+        queryset = Genre.objects.filter(name__in=["a", "a1", "b1"])
+        with transaction.atomic(), Genre.objects.delay_mptt_updates():
+            for node in queryset:
+                node.delete()
+        self.assertGenres([("b", None), ("b2", "b")])
+
+    def test_create_many_in_few_trees(self):
+        parent = Genre.objects.create(name="a")
+        with transaction.atomic(), Genre.objects.delay_mptt_updates():
+            for name in ("a1", "a2"):
+                Genre.objects.create(name=name, parent=parent)
+        self.assertGenres([("a", None), ("a1", "a"), ("a2", "a")])
+
+    def test_create_many_in_most_trees(self):
+        self.create_trees()
+        nodes = [("c", None), ("a3", Genre.objects.get(name="a"))]
+        with transaction.atomic():
+            with Genre.objects.disable_mptt_updates():
+                for name, parent in nodes:
+                    Genre.objects.create(name=name, parent=parent)
+            Genre.objects.rebuild()
+        # Anywhere among their siblings.
+        self.assertEqual(Genre.objects.root_nodes().count(), 3)
+        self.assertEqual(Genre.objects.get(name="a").get_children().count(), 3)
+
+    def test_update_parent(self):
+        self.create_trees()
+        old, new = Genre.objects.get(name="a"), Genre.objects.get(name="b")
+        with transaction.atomic():
+            Genre.objects.filter(parent=old).update(parent=new)
+            Genre.objects.rebuild()
+        self.assertCountEqual(
+            Genre.objects.filter(parent=new).values_list("name", flat=True),
+            ["a1", "a2", "b1", "b2"],
+        )
+        self.assertEqual(new.get_children().count(), 4)
+
+    def test_change_parent_of_node_loaded_earlier(self):
+        self.create_trees()
+        node, parent = Genre.objects.get(name="a1"), Genre.objects.get(name="a")
+        Genre.objects.get(name="a1").move_to(Genre.objects.get(name="b"))
+        node.refresh_from_db()
+        node.parent = parent
+        node.save()
+        self.assertEqual(Genre.objects.get(name="a1").parent, parent)
+
+    def test_other_database(self):
+        self.create_trees("secondary")
+        genres = Genre.objects.db_manager("secondary")
+        with genres.delay_mptt_updates():
+            node = genres.get(name="a")
+            node.move_to(genres.get(name="b1"))
+        self.assertGenres(
+            [
+                ("b", None),
+                ("b1", "b"),
+                ("a", "b1"),
+                ("a1", "a"),
+                ("a2", "a"),
+                ("b2", "b"),
+            ],
+            "secondary",
+        )
+        self.assertGenres([])
+
+    def test_only(self):
+        self.create_trees()
+        queryset = Genre.objects.only(
+            "name", "parent", "lft", "rght", "tree_id", "level"
+        )
+        node = queryset.get(name="a")
+        with self.assertNumQueries(1):
+            list(node.get_children())
+        with self.assertNumQueries(1):
+            node.save()

@@ -57,6 +57,8 @@ from within the ``django-mptt`` directory.
 .. _`Commit History`: https://github.com/django-mptt/django-mptt/commits/master
 
 
+.. _existing-model:
+
 Adding MPTT to an existing model
 =================================
 

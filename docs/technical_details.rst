@@ -82,6 +82,43 @@ of nodes which are retrieved for the whole tree or any subtree::
    node.get_descendants().filter(level__lte=node.level + 2)
 
 
+.. _broken-trees:
+
+What can break a tree
+=====================
+
+django-mptt keeps the tree fields right as long as all writes go through it,
+one at a time. A tree can still break in these cases:
+
+* **Simultaneous writes.** Two processes changing the tree at the same time can
+  corrupt it, also with ``transaction.atomic()``. Unless only one process ever
+  writes to the tree, you need a lock, see :ref:`concurrency`.
+* **Changing the parent or an** ``order_insertion_by`` **field without**
+  ``save()``: ``QuerySet.update()``, ``bulk_update()``, raw SQL and migrations,
+  whose models don't have django-mptt's methods. The nodes aren't moved, call
+  ``rebuild()`` afterwards, see :ref:`recipe-update`.
+* **Creating nodes without** ``save()``, e.g. with ``bulk_create()``. Use
+  ``build_tree_nodes()`` to set the tree fields, or call ``rebuild()``
+  afterwards.
+* **Deleting nodes without calling their** ``delete()``: ``QuerySet.delete()``,
+  and cascades from other models. The order of the nodes stays right, but the
+  deleted ones leave gaps, so ``get_descendant_count()`` and
+  ``is_leaf_node()`` of their ancestors are wrong. Delete the nodes one by one
+  instead, see :ref:`recipe-delete-many`.
+* **Saving prepared nodes too late.** ``insert_node(save=False)`` and
+  ``build_tree_nodes()`` calculate positions. Save the nodes before anything
+  else changes the tree.
+* **Using** ``delay_mptt_updates()`` **with another database.** It rebuilds the
+  trees in the database of its manager, no matter which one the nodes were
+  written to, see :ref:`recipe-other-database`.
+* **An unsuitable parent field**, e.g. with ``on_delete=SET_NULL``, see
+  :ref:`parent-field`.
+
+``check_tree()`` finds broken trees, including gaps, and ``rebuild()`` repairs
+them, see :doc:`models`. As ``rebuild()`` goes by the parents, siblings may end
+up in another order if their positions were wrong, and it can't repair nodes
+which are their own ancestors, e.g. after a wrong ``update()``.
+
 .. _concurrency:
 
 Concurrency
@@ -183,6 +220,8 @@ Some notes on other configurations:
   tree; they have to be retried.
 
 
+.. _outdated-instances:
+
 Outdated instances
 ==================
 
@@ -197,14 +236,8 @@ node isn't moved back.
 Load a fresh instance or call ``refresh_from_db()`` before changing the parent
 of a node which may have been moved since it was loaded.
 
-``QuerySet.update()`` and ``bulk_update()`` don't call ``save()``. If they
-change the parent or an ``order_insertion_by`` field, the nodes aren't moved;
-call ``rebuild()`` afterwards.
-
-If you load nodes with ``only()``, include the parent, the tree fields
-(``lft``, ``rght``, ``tree_id``, ``level``) and the ``order_insertion_by``
-fields. Otherwise they are loaded with extra queries for every node once a
-method like ``get_children()`` or ``save()`` needs them.
+``QuerySet.update()`` and ``bulk_update()`` don't call ``save()`` and never move
+a node, see :ref:`recipe-update`.
 
 
 
