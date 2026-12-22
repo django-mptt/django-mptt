@@ -1,4 +1,5 @@
 >>> from datetime import date
+>>> from django.core.management.color import no_style
 >>> from django.db import connection
 >>> from mptt.exceptions import InvalidMove
 >>> from myapp.models import Genre, Insert, MultiOrder, Node, OrderedInsertion, Tree, Person, Student
@@ -12,19 +13,21 @@
 ...                      for n in nodes]))
 
 >>> def reset_sequence(model):
-...     # This fixes test failures. For a strange reason, this snippet is
-...     # only necessary with PY3. Also, do not fail if the table does not
-...     # exist at all for some reason.
-...     try:
-...         connection.cursor().execute(
-...             'UPDATE sqlite_sequence SET seq=0 WHERE name=%s',
-...             [model._meta.db_table])
-...     except:
-...         pass
+...     # Continue the primary keys after the highest one in the table, from 1
+...     # if it's empty. SQLite's AUTOINCREMENT does that itself once its
+...     # counter is reset, other databases need their sequence set.
+...     if connection.vendor == 'sqlite':
+...         sql = ["UPDATE sqlite_sequence SET seq=0 WHERE name='%s'" % model._meta.db_table]
+...     else:
+...         sql = connection.ops.sequence_reset_sql(no_style(), [model])
+...     with connection.cursor() as cursor:
+...         for statement in sql:
+...             cursor.execute(statement)
 
 # Creation ####################################################################
 # creation with a given ID
 >>> action = Genre.objects.create(pk=1, name='Action')
+>>> reset_sequence(Genre)
 >>> platformer = Genre.objects.create(name='Platformer', parent=action)
 >>> platformer_2d = Genre.objects.create(name='2D Platformer', parent=platformer)
 >>> platformer = Genre.objects.get(pk=platformer.pk)
@@ -1438,7 +1441,7 @@ ValueError: Cannot insert a node which has already been saved.
 >>> jane = Student.objects.create(name='Jane', parent=jeff)
 >>> joe = Person.objects.create(name='Joe', parent=jane)
 >>> julie = Student.objects.create(name='Julie', parent=jess)
->>> print_tree_details(Person.objects.all())
+>>> print_tree_details(Person.objects.order_by('tree_id', 'lft'))  # The manager doesn't order.
 1 - 1 0 1 6
 2 1 1 1 2 3
 3 1 1 1 4 5
@@ -1448,7 +1451,7 @@ ValueError: Cannot insert a node which has already been saved.
 7 6 2 3 4 5
 8 4 2 1 8 9
 
->>> print_tree_details(Student.objects.all())
+>>> print_tree_details(Student.objects.order_by('tree_id', 'lft'))
 2 1 1 1 2 3
 4 - 2 0 1 10
 6 5 2 2 3 6

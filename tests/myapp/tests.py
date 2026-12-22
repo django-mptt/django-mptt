@@ -17,6 +17,7 @@ from django.contrib.admin.views.main import ChangeList
 from django.contrib.auth.models import Group, Permission, User
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.exceptions import PermissionDenied
+from django.core.management.color import no_style
 from django.db import IntegrityError, connection, connections, models, transaction
 from django.db.migrations.state import ModelState
 from django.db.models import Index, ProtectedError, Q, RestrictedError
@@ -127,11 +128,34 @@ def tree_details(text):
     return leading_whitespace_re.sub("", text.rstrip())
 
 
+@functools.cache
+def _sequence_reset_sql(alias):
+    connection = connections[alias]
+    # Only models with a table: tests define models of their own.
+    with connection.cursor() as cursor:
+        tables = connection.introspection.table_names(cursor)
+    models = [m for m in apps.get_models() if m._meta.db_table in tables]
+    return "\n".join(connection.ops.sequence_reset_sql(no_style(), models))
+
+
 class TreeCheckMixin:
     # Every test must leave valid trees behind; tests that break trees on
     # purpose set this to False. A mixin, so that TransactionTestCase
     # classes get the check too.
     check_trees = True
+
+    def run(self, result=None):
+        # Many tests expect primary keys counting from 1 for the rows they
+        # create. SQLite gives out max(pk) + 1, so a rolled back test frees
+        # its keys again; other databases' sequences keep counting. Reset them
+        # the same way, for every test, as setval() isn't rolled back. In
+        # run(): Django has loaded the fixtures and class data by then, and
+        # the setUp() methods of the test classes don't call super().
+        for alias in self.databases:
+            if sql := _sequence_reset_sql(alias):
+                with connections[alias].cursor() as cursor:
+                    cursor.execute(sql)
+        return super().run(result)
 
     def tearDown(self):
         if self.check_trees:
@@ -4202,6 +4226,33 @@ class NullableOrderedInsertion(TreeTestCase):
             3 1 1 1 4 5
         """,
         )
+
+    def test_nullable_ordered_insertion_desc_after_null(self):
+        # NULL is the smallest value, so it comes last in descending order,
+        # also when it was there first.
+        root = NullableDescOrderedInsertionModel.objects.create(name="A")
+        for name in (None, "A1", None, "B"):
+            NullableDescOrderedInsertionModel.objects.create(name=name, parent=root)
+        self.assertEqual(
+            [(n.pk, n.name) for n in root.get_children()],
+            # The NULLs in insertion order, like other equal values.
+            [(5, "B"), (3, "A1"), (2, None), (4, None)],
+        )
+
+    def test_rebuild_keeps_null_order(self):
+        # NULL is the smallest value, also for rebuild(), whatever the
+        # database's default (PostgreSQL sorts NULLs as the largest value).
+        for model, expected in (
+            (NullableOrderedInsertionModel, [None, "A1", "B"]),
+            (NullableDescOrderedInsertionModel, ["B", "A1", None]),
+        ):
+            with self.subTest(model=model.__name__):
+                root = model.objects.create(name="A")
+                for name in ("A1", None, "B"):
+                    model.objects.create(name=name, parent=root)
+                self.assertEqual([n.name for n in root.get_children()], expected)
+                model.objects.rebuild()
+                self.assertEqual([n.name for n in root.get_children()], expected)
 
     def test_null_in_multi_field_ordering(self):
         root = NullableMultiOrderModel.objects.create(name="root", size=0)

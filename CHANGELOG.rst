@@ -204,6 +204,17 @@ Next version
 - ``mptt.models.classproperty`` and ``mptt.models.classpropertytype`` are
   removed. They were unused, and unusable: using ``classproperty`` as a
   decorator raised ``TypeError: 'classpropertytype' object is not callable``.
+- ``order_insertion_by`` with a nullable field on PostgreSQL (and Oracle):
+  NULL counts as the smallest value when a node is inserted or moved, but the
+  sibling to insert before was picked with the database's sorting, which puts
+  NULLs last, so nodes ended up in the wrong place. ``TreeManager.rebuild()``
+  sorted NULLs last too. Both now sort NULLs first, last with a ``-`` field,
+  as SQLite and MySQL always did. After updating, rebuild the trees of such
+  models on PostgreSQL to fix positions taken before.
+- ``order_insertion_by`` with a descending (``-``) nullable field: a node with
+  a value was inserted after its siblings with NULL instead of before them,
+  and a node with NULL before the other NULLs instead of after them, unlike
+  other equal values.
 
 0.25 (2026-12-20)
 =================

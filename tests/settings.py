@@ -4,14 +4,32 @@ import os
 DIRNAME = os.path.dirname(__file__)
 
 DEBUG = True
-DATABASES = {
-    "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": "mydatabase"},
-    "secondary": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": ":memory:",
-        "TEST": {"NAME": ":memory:"},
-    },
-}
+
+# DB_ENGINE=postgresql runs the suite on PostgreSQL (DB_HOST, DB_PORT,
+# DB_USER, DB_PASSWORD), otherwise on in-memory SQLite. ``secondary`` is a
+# second database on the same server, not SQLite: the multi-DB tests compare
+# behaviour across databases, mixing backends would test something else.
+if os.environ.get("DB_ENGINE") == "postgresql":
+    _server = {
+        "ENGINE": "django.db.backends.postgresql",
+        "HOST": os.environ.get("DB_HOST", "localhost"),
+        "PORT": os.environ.get("DB_PORT", "5432"),
+        "USER": os.environ.get("DB_USER", "postgres"),
+        "PASSWORD": os.environ.get("DB_PASSWORD", "postgres"),
+    }
+    DATABASES = {
+        "default": {**_server, "NAME": "mptt"},
+        "secondary": {**_server, "NAME": "mptt_secondary"},
+    }
+else:
+    DATABASES = {
+        "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": "mydatabase"},
+        "secondary": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": ":memory:",
+            "TEST": {"NAME": ":memory:"},
+        },
+    }
 DEFAULT_AUTO_FIELD = "django.db.models.AutoField"
 
 INSTALLED_APPS = (

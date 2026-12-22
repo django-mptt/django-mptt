@@ -14,6 +14,7 @@ from django.conf import settings
 from django.core import checks
 from django.db import models, router, transaction
 from django.db.backends.utils import truncate_name
+from django.db.models import F
 from django.db.models.base import ModelBase
 from django.db.models.query import Q
 from django.db.models.query_utils import DeferredAttribute
@@ -135,6 +136,25 @@ class MPTTOptions:
         """
         return (self.left_attr, self.right_attr, self.tree_id_attr, self.level_attr)
 
+    def order_insertion_by_ordering(self, model):
+        """
+        ``order_insertion_by`` for ``order_by()``. NULL is the smallest value,
+        as in ``insertion_target_filters()``: first in ascending, last in
+        descending order. SQLite and MySQL sort it like that anyway,
+        PostgreSQL and Oracle as the largest value. Only nullable fields get
+        the explicit placement, an index on the field may not serve it.
+        """
+        ordering = []
+        for name in self.order_insertion_by:
+            field_name = name.removeprefix("-")
+            if not model._meta.get_field(field_name).null:
+                ordering.append(name)
+            elif name.startswith("-"):
+                ordering.append(F(field_name).desc(nulls_last=True))
+            else:
+                ordering.append(F(field_name).asc(nulls_first=True))
+        return ordering
+
     # Helper methods for accessing tree attributes on models.
     def get_raw_field_value(self, instance, field_name):
         """
@@ -210,24 +230,26 @@ class MPTTOptions:
         fields = []
         filters = []
         for field_name in order_insertion_by:
-            if field_name[0] == "-":
-                field_name = field_name[1:]
-                filter_suffix = "__lt"
-            else:
-                filter_suffix = "__gt"
+            descending = field_name[0] == "-"
+            field_name = field_name.removeprefix("-")
+            field = instance._meta.get_field(field_name)
             value = getattr(instance, field_name)
             if value is None:
                 # node isn't saved yet. get the insertion value from pre_save.
-                field = instance._meta.get_field(field_name)
                 value = field.pre_save(instance, True)
 
+            # NULL is the smallest value (order_insertion_by_ordering()), but
+            # SQL comparisons with it never match: use __isnull.
             if value is None:
-                # we have to use __isnull instead of __lt or __gt because __lt = Null is invalid
-                # depending on order, we need to find the first node where code is null or not null
-                q = Q(**{field_name + "__isnull": filter_suffix == "__lt"})
+                # Ascending, all values are larger. Descending, none is
+                # smaller, the node goes after other NULLs like after other
+                # equal values.
+                q = Q(pk__in=[]) if descending else Q(**{field_name + "__isnull": False})
                 equal = Q(**{field_name + "__isnull": True})
             else:
-                q = Q(**{field_name + filter_suffix: value})
+                q = Q(**{field_name + ("__lt" if descending else "__gt"): value})
+                if descending and field.null:
+                    q |= Q(**{field_name + "__isnull": True})
                 equal = Q(**{field_name: value})
 
             filters.append(reduce(operator.and_, [*fields, q]))
@@ -248,8 +270,8 @@ class MPTTOptions:
         # added through another instance), so always ask the database.
         if self.order_insertion_by:
             opts = node._mptt_meta
-            order_by = opts.order_insertion_by[:]
-            filters = self.insertion_target_filters(node, order_by)
+            filters = self.insertion_target_filters(node, opts.order_insertion_by)
+            order_by = opts.order_insertion_by_ordering(node.__class__)
             if parent:
                 filters = filters & Q(**{opts.parent_attr: parent})
                 # Fall back on tree ordering if multiple child nodes have

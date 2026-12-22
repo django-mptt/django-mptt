@@ -96,6 +96,14 @@ pages link to a recipe instead of repeating it.
 
 The suite uses an in-memory SQLite database (`--keepdb` is set). A second
 in-memory SQLite database (`secondary`) is configured for multi-DB tests.
+With the tox factor `pg` both are PostgreSQL databases on one server, CI runs
+`py313-dj60-pg`. Tests must not depend on SQLite's habits:
+- Primary keys: SQLite reuses them after a rollback, PostgreSQL's sequences
+  don't. `TreeCheckMixin.run()` resets the sequences before every test, so
+  tests may still expect keys from 1; reset them after explicit ones too
+  (`reset_sequence()` in `doctests.txt`).
+- Order: without `ORDER BY` PostgreSQL returns updated rows in any order
+  (e.g. `Person`'s unordered manager), and it sorts NULLs last.
 
 ## Architecture
 
@@ -388,6 +396,15 @@ models, deliberately: projects rely on it to hide nodes.
   of shadowing the thread state (it used to raise `TypeError` from a wrong
   signature). The public `classproperty` / `classpropertytype` next to it
   were never usable and are removed.
+- **NULLs in `order_insertion_by` on PostgreSQL** — `insertion_target_filters()`
+  treats NULL as the smallest value; the queries picking the right sibling and
+  `rebuild()`'s used the database's sorting, NULLs last on PostgreSQL. All
+  sort by `MPTTOptions.order_insertion_by_ordering()` now, explicit
+  `nulls_first`/`nulls_last` for nullable fields only (an index on the field
+  may not serve it). Found by the first test run on PostgreSQL.
+  `insertion_target_filters()` follows the same rule for descending fields
+  now: `field < value` doesn't match NULL, so `| field__isnull` for nullable
+  fields, and a NULL node matches nothing (goes after equal NULLs).
 
 ## Stale instances, #257 / #568 / #483 (fixed after 0.19)
 
