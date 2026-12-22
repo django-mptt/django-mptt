@@ -83,7 +83,7 @@ from mptt.managers import TreeManager
 from mptt.models import MPTTModel, TreeForeignKey
 from mptt.signals import node_moved
 from mptt.templatetags.mptt_tags import cache_tree_children
-from mptt.utils import print_debug_info
+from mptt.utils import get_cached_trees, print_debug_info
 
 
 def get_tree_details(nodes):
@@ -6524,6 +6524,21 @@ class RefreshFromDbTests(TreeTestCase):
         self.x.refresh_from_db(fields=["lft"])
         self.x.save()
         self.assertXBelowA()
+
+    def test_cached_children_dropped(self):
+        def names(node):
+            return [child.name for child in node.get_children()]
+
+        _, b = get_cached_trees(Genre.objects.defer("name"))
+        self.assertEqual(names(b), ["x", "b1"])
+        Genre.objects.create(name="b2", parent=Genre.objects.get(pk=b.pk))
+        # Loading a deferred field must not throw the cached tree away.
+        with self.assertNumQueries(1):
+            self.assertEqual(b.name, "b")
+        with self.assertNumQueries(0):
+            b.get_children()[0]
+        b.refresh_from_db()
+        self.assertEqual(names(b), ["x", "b1", "b2"])
 
     def test_loading_deferred_fields_is_no_move(self):
         node = MultiOrder.objects.create(

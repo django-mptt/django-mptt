@@ -178,6 +178,9 @@ Next version
   ``only("name")`` a node could get ``lft`` and ``rght`` from before and after
   a change of the tree. Methods like ``get_ancestors()`` also need fewer
   queries for such nodes.
+- ``MPTTModel.refresh_from_db()`` without ``fields`` now drops the children
+  cached by ``get_cached_trees()`` and ``{% recursetree %}``, like Django does
+  with prefetched objects. ``get_children()`` returned the outdated ones.
 - ``mptt.models.classproperty`` and ``mptt.models.classpropertytype`` are
   removed. They were unused, and unusable: using ``classproperty`` as a
   decorator raised ``TypeError: 'classpropertytype' object is not callable``.

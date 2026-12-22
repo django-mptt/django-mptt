@@ -1395,6 +1395,9 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
         # so an unsaved change to them is still recognised. Django also loads
         # deferred fields through here, which makes them a real baseline.
         self._mptt_meta.update_mptt_cached_fields(self, fields)
+        if fields is None:
+            # Set by get_cached_trees(), like Django's prefetched objects.
+            self.__dict__.pop("_cached_children", None)
 
     refresh_from_db.alters_data = True
 
