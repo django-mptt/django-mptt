@@ -4203,6 +4203,18 @@ class NullableOrderedInsertion(TreeTestCase):
         """,
         )
 
+    def test_nullable_ordered_insertion_desc_after_null(self):
+        # NULL is the smallest value, so it comes last in descending order,
+        # also when it was there first.
+        root = NullableDescOrderedInsertionModel.objects.create(name="A")
+        for name in (None, "A1", None, "B"):
+            NullableDescOrderedInsertionModel.objects.create(name=name, parent=root)
+        self.assertEqual(
+            [(n.pk, n.name) for n in root.get_children()],
+            # The NULLs in insertion order, like other equal values.
+            [(5, "B"), (3, "A1"), (2, None), (4, None)],
+        )
+
     def test_rebuild_keeps_null_order(self):
         # NULL is the smallest value, also for rebuild(), whatever the
         # database's default (PostgreSQL sorts NULLs as the largest value).

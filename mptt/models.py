@@ -230,24 +230,26 @@ class MPTTOptions:
         fields = []
         filters = []
         for field_name in order_insertion_by:
-            if field_name[0] == "-":
-                field_name = field_name[1:]
-                filter_suffix = "__lt"
-            else:
-                filter_suffix = "__gt"
+            descending = field_name[0] == "-"
+            field_name = field_name.removeprefix("-")
+            field = instance._meta.get_field(field_name)
             value = getattr(instance, field_name)
             if value is None:
                 # node isn't saved yet. get the insertion value from pre_save.
-                field = instance._meta.get_field(field_name)
                 value = field.pre_save(instance, True)
 
+            # NULL is the smallest value (order_insertion_by_ordering()), but
+            # SQL comparisons with it never match: use __isnull.
             if value is None:
-                # we have to use __isnull instead of __lt or __gt because __lt = Null is invalid
-                # depending on order, we need to find the first node where code is null or not null
-                q = Q(**{field_name + "__isnull": filter_suffix == "__lt"})
+                # Ascending, all values are larger. Descending, none is
+                # smaller, the node goes after other NULLs like after other
+                # equal values.
+                q = Q(pk__in=[]) if descending else Q(**{field_name + "__isnull": False})
                 equal = Q(**{field_name + "__isnull": True})
             else:
-                q = Q(**{field_name + filter_suffix: value})
+                q = Q(**{field_name + ("__lt" if descending else "__gt"): value})
+                if descending and field.null:
+                    q |= Q(**{field_name + "__isnull": True})
                 equal = Q(**{field_name: value})
 
             filters.append(reduce(operator.and_, [*fields, q]))

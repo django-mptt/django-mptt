@@ -394,6 +394,9 @@ models, deliberately: projects rely on it to hide nodes.
   sort by `MPTTOptions.order_insertion_by_ordering()` now, explicit
   `nulls_first`/`nulls_last` for nullable fields only (an index on the field
   may not serve it). Found by the first test run on PostgreSQL.
+  `insertion_target_filters()` follows the same rule for descending fields
+  now: `field < value` doesn't match NULL, so `| field__isnull` for nullable
+  fields, and a NULL node matches nothing (goes after equal NULLs).
 
 ## Stale instances, #257 / #568 / #483 (fixed after 0.19)
 
