@@ -16,7 +16,7 @@ from django.contrib.admin.views.main import ChangeList
 from django.contrib.auth.models import Group, Permission, User
 from django.contrib.messages.storage.fallback import FallbackStorage
 from django.core.exceptions import PermissionDenied
-from django.db import IntegrityError, connection, connections, transaction
+from django.db import IntegrityError, connection, connections, models, transaction
 from django.db.models import Index, ProtectedError, Q, RestrictedError
 from django.db.models.query_utils import DeferredAttribute
 from django.db.models.signals import post_delete, post_init, post_save, pre_save
@@ -27,7 +27,7 @@ from django.test import (
     TransactionTestCase,
     override_settings,
 )
-from django.test.utils import CaptureQueriesContext
+from django.test.utils import CaptureQueriesContext, isolate_apps
 from model_bakery import baker
 
 from mptt.admin import MPTTModelAdmin, TreeRelatedFieldListFilter
@@ -78,7 +78,7 @@ from myapp.models import (
 
 from mptt.exceptions import CantDisableUpdates, InvalidMove
 from mptt.managers import TreeManager
-from mptt.models import MPTTModel
+from mptt.models import MPTTModel, TreeForeignKey
 from mptt.signals import node_moved
 from mptt.templatetags.mptt_tags import cache_tree_children
 from mptt.utils import print_debug_info
@@ -6293,3 +6293,93 @@ class ParentToFieldTests(TreeTestCase):
                 ParentToField.objects.delay_mptt_updates(),
             ):
                 self.get("a").move_to(self.get(target))
+
+
+@isolate_apps("myapp")
+class ParentOnDeleteCheckTests(TreeTestCase):
+    """
+    Django changes the parent of the children of a deleted node for some
+    ``on_delete`` values, without moving them.
+    """
+
+    def warnings(self, model):
+        return [e for e in model.check() if e.id == "mptt.W001"]
+
+    def model(self, on_delete, **kwargs):
+        class CheckedNode(MPTTModel):
+            parent = TreeForeignKey("self", on_delete=on_delete, null=True, **kwargs)
+
+            class Meta:
+                app_label = "myapp"
+
+        return CheckedNode
+
+    def test_safe(self):
+        for name in ("CASCADE", "PROTECT", "RESTRICT", "DO_NOTHING", "DB_CASCADE"):
+            on_delete = getattr(models, name, None)  # DB_CASCADE: Django 6.1
+            if on_delete is not None:
+                with self.subTest(name=name):
+                    self.assertEqual(self.warnings(self.model(on_delete)), [])
+
+    def test_unsafe(self):
+        for name in ("SET_NULL", "SET_DEFAULT", "DB_SET_NULL"):
+            on_delete = getattr(models, name, None)
+            if on_delete is not None:
+                with self.subTest(name=name):
+                    model = self.model(on_delete)
+                    (warning,) = self.warnings(model)
+                    self.assertEqual(warning.obj, model._meta.get_field("parent"))
+                    self.assertIn(f"on_delete={name}", warning.msg)
+        self.assertEqual(len(self.warnings(self.model(models.SET(None)))), 1)
+        # No constraint which keeps nodes with children from being deleted.
+        model = self.model(models.DO_NOTHING, db_constraint=False)
+        self.assertEqual(len(self.warnings(model)), 1)
+
+    def test_only_the_parent_of_the_tree(self):
+        class CheckedParent(MPTTModel):
+            up = TreeForeignKey(
+                "self", on_delete=models.SET_NULL, null=True, related_name="children"
+            )
+            moved_to = TreeForeignKey(
+                "self", on_delete=models.SET_NULL, null=True, related_name="+"
+            )
+
+            class Meta:
+                app_label = "myapp"
+
+            class MPTTMeta:
+                parent_attr = "up"
+
+        class CheckedChild(CheckedParent):
+            class Meta:
+                app_label = "myapp"
+
+        class CheckedProxy(CheckedParent):
+            class Meta:
+                app_label = "myapp"
+                proxy = True
+
+        (warning,) = self.warnings(CheckedParent)
+        self.assertEqual(warning.obj.name, "up")
+        # Reported once, for the model with the field.
+        self.assertEqual(self.warnings(CheckedChild), [])
+        self.assertEqual(self.warnings(CheckedProxy), [])
+
+    def test_documented_way_to_keep_the_children(self):
+        root = Genre.objects.create(name="root")
+        node = Genre.objects.create(name="node", parent=root)
+        for name in "ab":
+            child = Genre.objects.create(name=name, parent=node)
+            Genre.objects.create(name=name + "1", parent=child)
+
+        for name in ("node", "root"):
+            node = Genre.objects.get(name=name)
+            for child in node.get_children():
+                child.parent = node.parent
+                child.save()
+            node.delete()
+            self.assertEqual(Genre.objects.check_tree(), [])
+        self.assertEqual(
+            list(Genre.objects.values_list("name", "parent__name")),
+            [("a", None), ("a1", "a"), ("b", None), ("b1", "b")],
+        )

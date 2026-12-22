@@ -147,6 +147,11 @@ Next version
   ``insert_node(save=False)``. ``get_descendants()`` and ``get_ancestors()`` of
   a queryset with ``using("other")`` looked up the result in the default
   database, and ``MoveNodeForm`` offered targets from there.
+- New system check ``mptt.W001``: warns if the parent field of a tree uses an
+  ``on_delete`` like ``SET_NULL``. When a node was deleted, Django changed the
+  parent of its children without moving them, which broke the tree. Use
+  ``CASCADE``, ``PROTECT`` or ``RESTRICT``, and see the docs for how to keep the
+  children.
 - **Backwards incompatible:** ``TreeManager.rebuild()`` and
   ``partial_rebuild()`` no longer accept arbitrary filters, only ``tree_id``.
   They were undocumented and broke trees: ``rebuild(name="x")`` numbered the

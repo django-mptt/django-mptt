@@ -18,8 +18,9 @@ Start with a basic subclass of MPTTModel, something like this::
         name = models.CharField(max_length=50, unique=True)
         parent = TreeForeignKey('self', on_delete=models.CASCADE, null=True, blank=True, related_name='children')
 
-You must define a parent field which is a ``ForeignKey`` to ``'self'``. Recommended: use ``TreeForeignKey``. You can
-call it something different if you want - see `Model Options`_ below.
+You must define a parent field which is a ``ForeignKey`` to ``'self'``, see
+`The parent field`_ for the requirements. You can call it something different if
+you want - see `Model Options`_ below.
 
 Because you're inheriting from MPTTModel, your model will also have a number of
 other fields: ``level``, ``lft``, ``rght``, and ``tree_id``. Most of the time
@@ -31,6 +32,42 @@ Please note that if you are using multi-inheritance, MPTTModel should usually be
         name = models.CharField(max_length=50, unique=True)
 
 Since MPTTModel inherits from ``models.Model``, this is very important when you have "diamond-style" multiple inheritance : you inherit from two Models that both inherit from the same base class (e.g. ``models.Model``) . In that case, If MPTTModel is not the first Model, you may get errors at Model validation, like ``AttributeError: 'NoneType' object has no attribute 'name'``.
+
+The parent field
+================
+
+The parent field
+
+* must be a ``ForeignKey`` to ``'self'``. ``TreeForeignKey`` is recommended, it
+  only differs in how form fields show the choices. A one-to-one field would
+  allow only one child per node, a many-to-many field doesn't make a tree.
+* must have ``null=True``, root nodes have no parent. Add ``blank=True`` to
+  create root nodes in forms and the admin.
+* should have ``CASCADE``, ``PROTECT`` or ``RESTRICT`` as ``on_delete``, see
+  below.
+* may refer to another field than the primary key with ``to_field``. Besides
+  being unique, as Django demands, that field must have a value for every node
+  which has children: below a node where it's ``NULL``, the children look like
+  root nodes and the tree is broken. Don't change the value while the node has
+  children, their parent links would still have the old one.
+
+A ``related_name`` is optional, django-mptt doesn't use it.
+
+With an ``on_delete`` such as ``SET_NULL``, Django changes the parent of a
+deleted node's children without moving them, which breaks the tree. The system
+check ``mptt.W001`` warns about that. To keep the children, move them before
+deleting the node, e.g. up to its parent::
+
+    with transaction.atomic():
+        node = Genre.objects.get(pk=pk)
+        for child in node.get_children():
+            child.parent = node.parent
+            child.save()
+        node.delete()
+
+If your project always does that, you can silence the warning with Django's
+``SILENCED_SYSTEM_CHECKS`` setting.
+
 
 Model Options
 =============
@@ -55,8 +92,8 @@ The available options for the MPTTMeta class are:
    each instance can be a child of another instance. Defaults to
    ``'parent'``.
 
-   Users are responsible for setting this field up on the model class,
-   which can be done like so::
+   Users are responsible for setting this field up on the model class (see
+   `The parent field`_), which can be done like so::
 
       parent = TreeForeignKey('self', on_delete=models.CASCADE, null=True, blank=True, related_name='children')
 

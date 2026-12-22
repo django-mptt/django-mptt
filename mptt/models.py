@@ -8,6 +8,7 @@ import threading
 from functools import reduce, wraps
 
 from django.conf import settings
+from django.core import checks
 from django.db import models, router, transaction
 from django.db.backends.utils import truncate_name
 from django.db.models.base import ModelBase
@@ -439,6 +440,50 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
 
         super().__init__(*args, **kwargs)
         self._mptt_meta.update_mptt_cached_fields(self)
+
+    @classmethod
+    def check(cls, **kwargs):
+        return [*super().check(**kwargs), *cls._check_parent_on_delete()]
+
+    @classmethod
+    def _check_parent_on_delete(cls):
+        """
+        Warns if deleting a node may change the parent of its children: Django
+        does that without moving them, which breaks the tree.
+
+        Handling this in ``delete()`` wouldn't be enough, ``QuerySet.delete()``
+        and cascades from other models don't call it. Only a warning, projects
+        may move the children themselves before they delete a node.
+        """
+        # Only for the model which defines the field: proxies and models using
+        # multi-table inheritance would repeat it, or don't have the field.
+        parent_attr = cls._mptt_meta.parent_attr
+        field = next((f for f in cls._meta.local_fields if f.name == parent_attr), None)
+        if field is None:
+            return []
+        on_delete = field.remote_field.on_delete
+        safe = [models.CASCADE, models.PROTECT, models.RESTRICT]
+        if hasattr(models, "DB_CASCADE"):  # Django 6.1
+            safe.append(models.DB_CASCADE)
+        if field.db_constraint:
+            # The database refuses to delete nodes with children.
+            safe.append(models.DO_NOTHING)
+        if on_delete in safe:
+            return []
+        name = getattr(on_delete, "__name__", on_delete)
+        return [
+            checks.Warning(
+                f"The tree may break when a node with children is deleted, as the"
+                f" parent field uses on_delete={name}.",
+                hint=(
+                    "Django changes the children's parent without moving them. Use"
+                    " CASCADE, PROTECT or RESTRICT. To keep the children, move them"
+                    " before deleting the node."
+                ),
+                obj=field,
+                id="mptt.W001",
+            )
+        ]
 
     @property
     def _db_tree_manager(self):
@@ -991,16 +1036,16 @@ class MPTTModel(models.Model, metaclass=MPTTModelBase):
                 # possibly-correct values.  otherwise, meh.
                 if parent:
                     left = parent._mpttfield("left") + 1
-                    setattr(self, opts.left_attr, left)
-                    setattr(self, opts.right_attr, left + 1)
-                    setattr(self, opts.level_attr, parent._mpttfield("level") + 1)
-                    setattr(self, opts.tree_id_attr, parent._mpttfield("tree_id"))
+                    _tm._set_tree_position(
+                        self,
+                        left=left,
+                        right=left + 1,
+                        level=parent._mpttfield("level") + 1,
+                        tree_id=parent._mpttfield("tree_id"),
+                    )
                     _tm._post_insert_update_cached_parent_right(parent, 2, self)
                 else:
-                    setattr(self, opts.left_attr, 1)
-                    setattr(self, opts.right_attr, 2)
-                    setattr(self, opts.level_attr, 0)
-                    setattr(self, opts.tree_id_attr, 0)
+                    _tm._set_tree_position(self, left=1, right=2, level=0, tree_id=0)
             return super().save(*args, **kwargs)
 
         parent_id = opts.get_raw_field_value(self, opts.parent_attr)

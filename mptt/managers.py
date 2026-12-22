@@ -43,6 +43,10 @@ def _expect(pk, field, value, expected):
         raise _TreeError(f"node {pk}: {field} {value}, expected {expected}")
 
 
+# Default of optional arguments for which None is a value of its own.
+_UNSET = object()
+
+
 def delegate_manager(method):
     """
     Delegate method calls to base manager, if exists.
@@ -683,7 +687,9 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         """
         if target is None:
             tree_id = self._get_next_tree_id()
-            self._set_tree_position(node, 1, 2, 0, tree_id, None)
+            self._set_tree_position(
+                node, left=1, right=2, level=0, tree_id=tree_id, parent=None
+            )
         elif target.is_root_node() and position in ["left", "right"]:
             target_tree_id = getattr(target, self.tree_id_attr)
             if position == "left":
@@ -694,10 +700,11 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
                 space_target = target_tree_id
             self._create_tree_space(space_target)
 
-            self._set_tree_position(node, 1, 2, 0, tree_id, None)
+            self._set_tree_position(
+                node, left=1, right=2, level=0, tree_id=tree_id, parent=None
+            )
         else:
-            setattr(node, self.left_attr, 0)
-            setattr(node, self.level_attr, 0)
+            self._set_tree_position(node, left=0, level=0)
 
             (
                 space_target,
@@ -710,7 +717,14 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             tree_id = getattr(target, self.tree_id_attr)
             self._create_space(2, space_target, tree_id)
 
-            self._set_tree_position(node, -left, -left + 1, -level, tree_id, parent)
+            self._set_tree_position(
+                node,
+                left=-left,
+                right=-left + 1,
+                level=-level,
+                tree_id=tree_id,
+                parent=parent,
+            )
 
             if parent:
                 self._post_insert_update_cached_parent_right(parent, right_shift, node)
@@ -857,16 +871,30 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
                 sender=node.__class__, instance=node, target=target, position=position
             )
 
-    def _set_tree_position(self, node, left, right, level, tree_id, parent):
+    def _set_tree_position(
+        self,
+        node,
+        *,
+        left=_UNSET,
+        right=_UNSET,
+        level=_UNSET,
+        tree_id=_UNSET,
+        parent=_UNSET,
+    ):
         """
         Sets the tree fields and the parent of ``node`` in memory, e.g. to
-        match the database after moving it with raw SQL.
+        match the database after moving it with raw SQL. Values not given are
+        left alone; ``parent=None`` makes the node a root node.
         """
-        setattr(node, self.left_attr, left)
-        setattr(node, self.right_attr, right)
-        setattr(node, self.level_attr, level)
-        setattr(node, self.tree_id_attr, tree_id)
-        setattr(node, self.parent_attr, parent)
+        for attr, value in (
+            (self.left_attr, left),
+            (self.right_attr, right),
+            (self.level_attr, level),
+            (self.tree_id_attr, tree_id),
+            (self.parent_attr, parent),
+        ):
+            if value is not _UNSET:
+                setattr(node, attr, value)
 
     def _refresh_tree_fields(self, node, include_parent=False):
         fields = list(self.model._mptt_meta.tree_fields)
@@ -1003,8 +1031,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             getattr(node, self._rebuild_fields[key]) != value
             for key, value in values.items()
         ):
-            for key, value in values.items():
-                setattr(node, self._rebuild_fields[key], value)
+            self._set_tree_position(node, **values)
             nodes_to_update.append(node)
 
         return right + 1
@@ -1155,13 +1182,11 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             children = data.pop("children", [])
             node = self.model(**data)
             stack.append(node)
-            setattr(node, opts.tree_id_attr, tree_id)
-            setattr(node, opts.level_attr, level)
-            setattr(node, opts.left_attr, cursor)
+            self._set_tree_position(node, left=cursor, level=level, tree_id=tree_id)
             for child in children:
                 cursor = treeify(child, cursor=cursor + 1, level=level + 1)
             cursor += 1
-            setattr(node, opts.right_attr, cursor)
+            self._set_tree_position(node, right=cursor)
             return cursor
 
         treeify(data, cursor=cursor, level=level)
@@ -1185,9 +1210,10 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
     def _post_insert_update_cached_parent_right(self, instance, right_shift, node):
         """
         Updates the right values of the ancestors of ``node`` in memory, as far
-        as they are loaded, starting with ``instance``. Never raises: these instances may be outdated, deleted or
-        have an unsaved parent, even in a cycle, which doesn't make the write
-        invalid. Whether a move is valid is decided by the stored tree.
+        as they are loaded, starting with ``instance``. Never raises: these
+        instances may be outdated, deleted or have an unsaved parent, even in a
+        cycle, which doesn't make the write invalid. Whether a move is valid is
+        decided by the stored tree.
         """
         # By identity: deleted instances can't be hashed, and several
         # instances of the same node have to be updated each. Not node itself,
@@ -1198,7 +1224,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             seen.add(id(instance))
             right = getattr(instance, self.right_attr)
             if right is not None:
-                setattr(instance, self.right_attr, right + right_shift)
+                self._set_tree_position(instance, right=right + right_shift)
             instance = cached_field_value(instance, self.parent_attr)
 
     def _calculate_inter_tree_move_values(self, node, target, position):
@@ -1336,11 +1362,11 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         # tree in the database.
         self._set_tree_position(
             node,
-            left - left_right_change,
-            right - left_right_change,
-            0,
-            new_tree_id,
-            None,
+            left=left - left_right_change,
+            right=right - left_right_change,
+            level=0,
+            tree_id=new_tree_id,
+            parent=None,
         )
         self._sync_cached_parent(node)
 
@@ -1379,7 +1405,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
                 # database - this change must be reflected in the node
                 # object for the method call below to operate on the
                 # correct tree.
-                setattr(node, self.tree_id_attr, tree_id + 1)
+                self._set_tree_position(node, tree_id=tree_id + 1)
             self._make_child_root_node(node, new_tree_id)
         else:
             if position == "left":
@@ -1427,7 +1453,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
                 },
                 instance=node,
             )
-            setattr(node, self.tree_id_attr, new_tree_id)
+            self._set_tree_position(node, tree_id=new_tree_id)
 
     def _manage_space(self, size, target, tree_id):
         """
@@ -1503,11 +1529,11 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         # tree in the database.
         self._set_tree_position(
             node,
-            left - left_right_change,
-            right - left_right_change,
-            level - level_change,
-            new_tree_id,
-            parent,
+            left=left - left_right_change,
+            right=right - left_right_change,
+            level=level - level_change,
+            tree_id=new_tree_id,
+            parent=parent,
         )
 
         self._sync_cached_parent(node)
@@ -1624,10 +1650,13 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
 
         # Update the node to be consistent with the updated
         # tree in the database.
-        setattr(node, self.left_attr, new_left)
-        setattr(node, self.right_attr, new_right)
-        setattr(node, self.level_attr, level - level_change)
-        setattr(node, self.parent_attr, parent)
+        self._set_tree_position(
+            node,
+            left=new_left,
+            right=new_right,
+            level=level - level_change,
+            parent=parent,
+        )
         self._sync_cached_parent(node)
 
     def _move_root_node(self, node, target, position):
@@ -1689,10 +1718,10 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         # tree in the database.
         self._set_tree_position(
             node,
-            left - left_right_change,
-            right - left_right_change,
-            level - level_change,
-            new_tree_id,
-            parent,
+            left=left - left_right_change,
+            right=right - left_right_change,
+            level=level - level_change,
+            tree_id=new_tree_id,
+            parent=parent,
         )
         self._sync_cached_parent(node)

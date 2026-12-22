@@ -322,13 +322,21 @@ models, deliberately: projects rely on it to hide nodes.
   the parent's `to_field` value, not its pk. Compare and filter raw values with
   `parent=`, pks with `parent__pk` (same SQL without `to_field`); set the
   cached parent with `_sync_cached_parent()` only. Test model:
-  `ParentToField`.
+  `ParentToField`. Documented as unsupported: a parent whose `to_field` value is
+  `NULL`. Its children are roots by their parent link, `check_tree()` can't
+  tell the difference.
 - **Bound managers and the node's database** — `insert_node()` / `move_node()`
   bind the node to the manager's `_db` if it's set (otherwise the manager to
   the node's write database), and `_save_node()` saves it there. It passes
   `using` only if a router would pick another database, as overrides of
   `save()` may not accept it. A target instance from another database is
   refused by Django's relation check, before anything is committed.
+- **`on_delete=SET_NULL` on the parent field** — Breaks the tree when a node
+  with children is deleted. Not fixable in `delete()`: `QuerySet.delete()` and
+  cascades from other models don't call it (with `CASCADE` they only leave
+  gaps). So there's the check `mptt.W001`. A warning, not an error: InvenTree
+  uses `SET_NULL` and moves the children itself. Only the tree's own parent
+  field counts, other tree foreign keys (django-wiki's `moved_to`) are fine.
 - **`_classproperty`** — Read-only, class-level property for the per-thread
   flags `_mptt_updates_enabled` / `_mptt_is_tracking`. Keep its `__set__`:
   it makes it a data descriptor, so assigning on an instance raises instead
