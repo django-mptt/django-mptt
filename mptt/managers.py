@@ -303,6 +303,8 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
                 with MyNode.objects.disable_mptt_updates():
                     ## bulk updates.
                 MyNode.objects.rebuild()
+
+        See also :ref:`recipe-create-many`.
         """
         # Error cases:
         if self.model._meta.abstract:
@@ -382,11 +384,8 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         Databases:
             The trees are rebuilt in the database of this manager. If you
             write to another one inside the block, its trees stay broken.
-            Bind a manager to that database and use it for everything::
-
-                nodes = MyNode.objects.db_manager("other")
-                with nodes.delay_mptt_updates():
-                    nodes.get(name="a").move_to(nodes.get(name="b"))
+            Use a manager bound to that database for everything, see
+            :ref:`recipe-other-database`.
 
         Transactions:
             This doesn't enforce any transactional behavior.  You should wrap
@@ -401,6 +400,8 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             with transaction.atomic():
                 with MyNode.objects.delay_mptt_updates():
                     ## bulk updates.
+
+        See also :ref:`recipe-create-many` and :ref:`recipe-delete-many`.
         """
         with self.disable_mptt_updates():
             if self.model._mptt_is_tracking:

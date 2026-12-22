@@ -95,7 +95,8 @@ one at a time. A tree can still break in these cases:
   writes to the tree, you need a lock, see :ref:`concurrency`.
 * **Changing the parent or an** ``order_insertion_by`` **field without**
   ``save()``: ``QuerySet.update()``, ``bulk_update()``, raw SQL and migrations,
-  whose models don't have django-mptt's methods. The nodes aren't moved.
+  whose models don't have django-mptt's methods. The nodes aren't moved, call
+  ``rebuild()`` afterwards, see :ref:`recipe-update`.
 * **Creating nodes without** ``save()``, e.g. with ``bulk_create()``. Use
   ``build_tree_nodes()`` to set the tree fields, or call ``rebuild()``
   afterwards.
@@ -103,25 +104,13 @@ one at a time. A tree can still break in these cases:
   and cascades from other models. The order of the nodes stays right, but the
   deleted ones leave gaps, so ``get_descendant_count()`` and
   ``is_leaf_node()`` of their ancestors are wrong. Delete the nodes one by one
-  instead::
-
-      with transaction.atomic(), Genre.objects.delay_mptt_updates():
-          for node in queryset:
-              node.delete()
-
+  instead, see :ref:`recipe-delete-many`.
 * **Saving prepared nodes too late.** ``insert_node(save=False)`` and
   ``build_tree_nodes()`` calculate positions. Save the nodes before anything
   else changes the tree.
 * **Using** ``delay_mptt_updates()`` **with another database.** It rebuilds the
   trees in the database of its manager, no matter which one the nodes were
-  written to. Bind a manager to the database and use it for everything in the
-  block, instead of ``using()``::
-
-      genres = Genre.objects.db_manager("other")
-      with genres.delay_mptt_updates():
-          node = genres.get(name="a")
-          node.move_to(genres.get(name="b"))
-
+  written to, see :ref:`recipe-other-database`.
 * **An unsuitable parent field**, e.g. with ``on_delete=SET_NULL``, see
   :ref:`parent-field`.
 
@@ -231,6 +220,8 @@ Some notes on other configurations:
   tree; they have to be retried.
 
 
+.. _outdated-instances:
+
 Outdated instances
 ==================
 
@@ -245,14 +236,8 @@ node isn't moved back.
 Load a fresh instance or call ``refresh_from_db()`` before changing the parent
 of a node which may have been moved since it was loaded.
 
-``QuerySet.update()`` and ``bulk_update()`` don't call ``save()``. If they
-change the parent or an ``order_insertion_by`` field, the nodes aren't moved;
-call ``rebuild()`` afterwards.
-
-If you load nodes with ``only()``, include the parent, the tree fields
-(``lft``, ``rght``, ``tree_id``, ``level``) and the ``order_insertion_by``
-fields. Otherwise they are loaded with extra queries for every node once a
-method like ``get_children()`` or ``save()`` needs them.
+``QuerySet.update()`` and ``bulk_update()`` don't call ``save()`` and never move
+a node, see :ref:`recipe-update`.
 
 
 

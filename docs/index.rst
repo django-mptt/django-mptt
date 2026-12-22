@@ -19,6 +19,7 @@ Topic docs:
    :maxdepth: 1
 
    models
+   recipes
    admin
    forms
    templates

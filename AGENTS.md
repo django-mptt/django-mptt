@@ -73,6 +73,9 @@ must leave valid trees behind. Classes that break trees on purpose set
 `check_trees = False`. The check lives in `TreeCheckMixin`; a
 `TransactionTestCase` class mixes it in (`SaveAtomicityAutocommitTests`).
 
+`RecipeTests` runs the code in `docs/recipes.rst`, change both together. Other
+pages link to a recipe instead of repeating it.
+
 The suite uses an in-memory SQLite database (`--keepdb` is set). A second
 in-memory SQLite database (`secondary`) is configured for multi-DB tests.
 
