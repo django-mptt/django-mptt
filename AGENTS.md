@@ -323,6 +323,12 @@ models, deliberately: projects rely on it to hide nodes.
   `parent=`, pks with `parent__pk` (same SQL without `to_field`); set the
   cached parent with `_sync_cached_parent()` only. Test model:
   `ParentToField`.
+- **Bound managers and the node's database** — `insert_node()` / `move_node()`
+  bind the node to the manager's `_db` if it's set (otherwise the manager to
+  the node's write database), and `_save_node()` saves it there. It passes
+  `using` only if a router would pick another database, as overrides of
+  `save()` may not accept it. A target instance from another database is
+  refused by Django's relation check, before anything is committed.
 - **`_classproperty`** — Read-only, class-level property for the per-thread
   flags `_mptt_updates_enabled` / `_mptt_is_tracking`. Keep its `__set__`:
   it makes it a data descriptor, so assigning on an instance raises instead

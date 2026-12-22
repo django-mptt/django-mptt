@@ -159,6 +159,12 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         """
         assert self.model is queryset.model
 
+        if self._db is None and queryset._db is not None:
+            # The ranges are only valid in the database they are read from.
+            return self.db_manager(queryset._db)._get_queryset_relatives(
+                queryset, direction, include_self
+            )
+
         opts = queryset.model._mptt_meta
 
         filters = Q()
@@ -593,6 +599,9 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
                 allow_existing_pk=allow_existing_pk,
                 refresh_target=refresh_target,
             )
+        # Also for a later save() by the caller: the position is only valid in
+        # this database.
+        node._mptt_use_write_db(self._db)
         if node.pk and not allow_existing_pk and self.filter(pk=node.pk).exists():
             raise ValueError(_("Cannot insert a node which has already been saved."))
 
@@ -607,8 +616,19 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             ):
                 self._prepare_insert(node, target, position)
             if save:
-                node.save()
+                self._save_node(node)
         return node
+
+    def _save_node(self, node):
+        """
+        Saves ``node`` in this manager's database, where the tree SQL ran.
+        """
+        # The node is bound to it already. ``using`` is only necessary if a
+        # router decides otherwise, and overrides of save() may not take it.
+        if router.db_for_write(type(node), instance=node) == self._db:
+            node.save()
+        else:
+            node.save(using=self._db)
 
     @contextlib.contextmanager
     def _atomic_tree_write(self, node):
@@ -813,6 +833,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             # it was loaded from (#875).
             node._mptt_use_write_db()
             return self.db_manager(node._state.db).move_node(node, target, position)
+        node._mptt_use_write_db(self._db)
         # The move calculations use the in-memory tree fields of both nodes.
         # If another move has happened since the instances were loaded these
         # are stale and the raw SQL would corrupt the tree (#257, #568).
@@ -824,7 +845,7 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
         with self._atomic_tree_write(node):
             with self._stored_position(target, position):
                 self._move_node(node, target, position=position)
-            node.save()
+            self._save_node(node)
             if target is not None and not self.tree_model._mptt_is_tracking:
                 # The move shifts the target too (its rght as the new
                 # parent, lft/rght as a sibling). Reload it so the caller's

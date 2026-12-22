@@ -140,6 +140,13 @@ Next version
   ``InvalidMove`` for root nodes or put nodes last whatever the position, and
   ``get_siblings()``, ``get_next_sibling()`` and ``get_previous_sibling()``
   raised ``ValueError`` or found no siblings.
+- Multiple databases: ``insert_node()`` and ``move_node()`` of a manager bound
+  to a database (``db_manager("other")``) changed the tree there but could save
+  the node to another database, which broke the tree in one of them. The node
+  is now bound to the manager's database, also for a later ``save()`` after
+  ``insert_node(save=False)``. ``get_descendants()`` and ``get_ancestors()`` of
+  a queryset with ``using("other")`` looked up the result in the default
+  database, and ``MoveNodeForm`` offered targets from there.
 - **Backwards incompatible:** ``TreeManager.rebuild()`` and
   ``partial_rebuild()`` no longer accept arbitrary filters, only ``tree_id``.
   They were undocumented and broke trees: ``rebuild(name="x")`` numbered the

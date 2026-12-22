@@ -4430,6 +4430,86 @@ class MultiDatabaseTests(TreeTestCase):
         root.refresh_from_db(using="secondary")
         self.assertEqual(root._mpttfield("right"), 2)
 
+    def test_insert_node_with_bound_manager(self):
+        # The position is one in the manager's database, the node has to be
+        # saved there as well.
+        Genre.objects.create(name="default")
+        manager = Genre.objects.db_manager("secondary")
+        root = manager.insert_node(Genre(name="root"), None, save=True)
+        left = manager.insert_node(Genre(name="left"), root, "left", save=True)
+        prepared = manager.insert_node(Genre(name="prepared"), None)
+        prepared.save()
+        for node in (root, left, prepared):
+            self.assertEqual(node._state.db, "secondary")
+        self.assertEqual(
+            [node.name for node in Genre.objects.using("secondary")],
+            ["left", "root", "prepared"],
+        )
+        self.assertEqual([node.name for node in Genre.objects.all()], ["default"])
+
+    def test_move_node_with_bound_manager(self):
+        # Same rows in both databases, the node is from the default one.
+        for db in ("default", "secondary"):
+            for name in "ab":
+                Genre(name=name).save(using=db)
+        a, default_b = Genre.objects.all()
+        b = Genre.objects.using("secondary").get(name="b")
+        manager = Genre.objects.db_manager("secondary")
+
+        # Like in plain Django, the parent must be from the same database.
+        with self.assertRaisesMessage(ValueError, "router prevents this relation"):
+            manager.move_node(a, default_b)
+        self.assertIsNone(Genre.objects.using("secondary").get(name="a").parent)
+
+        manager.move_node(Genre.objects.get(name="a"), b)
+        self.assertEqual(Genre.objects.using("secondary").get(name="a").parent, b)
+        manager.move_node(Genre.objects.get(name="a"), None)
+        self.assertIsNone(Genre.objects.using("secondary").get(name="a").parent)
+        self.assertEqual(Genre.objects.get(name="a").tree_id, 1)
+
+    def test_bound_manager_wins_over_router(self):
+        class DefaultRouter:
+            def db_for_write(self, model, **hints):
+                return "default"
+
+        manager = Genre.objects.db_manager("secondary")
+        with override_settings(DATABASE_ROUTERS=[DefaultRouter()]):
+            node = manager.insert_node(Genre(name="a"), None, save=True)
+            manager.insert_node(Genre(name="b"), None, save=True)
+            manager.move_node(node, None)
+        self.assertEqual(Genre.objects.using("secondary").count(), 2)
+        self.assertEqual(Genre.objects.count(), 0)
+
+    def test_queryset_relatives_on_non_default_db(self):
+        for db in ("default", "secondary"):
+            root = Genre(name=f"{db} root")
+            root.save(using=db)
+            Genre(name=f"{db} child", parent=root).save(using=db)
+        queryset = Genre.objects.using("secondary")
+        roots, children = queryset.filter(level=0), queryset.filter(level=1)
+        for result, names in (
+            (roots.get_descendants(), ["secondary child"]),
+            (children.get_ancestors(), ["secondary root"]),
+            (Genre.objects.get_queryset_descendants(roots), ["secondary child"]),
+            (roots.none().get_descendants(), []),
+        ):
+            self.assertEqual(result.db, "secondary")
+            self.assertEqual([node.name for node in result], names)
+        # A database set on the manager wins.
+        manager = Genre.objects.db_manager("default")
+        self.assertEqual(manager.get_queryset_descendants(roots).db, "default")
+
+    def test_move_node_form_on_non_default_db(self):
+        for name in "ab":
+            Genre(name=name).save(using="secondary")
+        a, b = Genre.objects.using("secondary")
+        form = MoveNodeForm(a, {"target": b.pk, "position": "first-child"})
+        self.assertEqual(list(form.fields["target"].queryset), [b])
+        self.assertTrue(form.is_valid(), form.errors)
+        form.save()
+        a.refresh_from_db()
+        self.assertEqual(a.parent, b)
+
     def test_move_to_on_non_default_db(self):
         def tree(using):
             return [

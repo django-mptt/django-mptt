@@ -133,7 +133,7 @@ class MoveNodeForm(forms.Form):
         super().__init__(*args, **kwargs)
         opts = node._mptt_meta
         if valid_targets is None:
-            valid_targets = node._tree_manager.exclude(
+            valid_targets = node._db_tree_manager.exclude(
                 **{
                     opts.tree_id_attr: getattr(node, opts.tree_id_attr),
                     opts.left_attr + "__gte": getattr(node, opts.left_attr),
