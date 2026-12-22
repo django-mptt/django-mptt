@@ -56,41 +56,22 @@ risky. See `README.rst` and `docs/models.rst` for the documented caveats.
   enable new default rules and break CI on main. Run `uvx ruff check` (latest)
   and keep the pre-commit ruff rev in sync.
 
-## Test command
+## Tests
 
-```
-tox -e py313-djmain
-```
+The commands (whole suite, single classes, browser tests, deep fuzz run) are in
+`docs/technical_details.rst`, "Running the test suite"; keep them there only.
 
-Run a single test class:
-
-```
-tox -e py313-djmain -- -k OrderedInsertionSortingTestCase
-```
-
-Browser tests for the draggable admin's JavaScript
-(`tests/myapp/test_draggable_e2e.py`, Playwright with Chromium; skipped in the
-other environments because Playwright isn't installed there):
-
-```
-tox -e e2e
-```
-
-Run them after any change to `mptt/static/mptt/draggable-admin.js`.
+- Default environment: `tox -e py313-djmain`.
+- After any change to `mptt/static/mptt/draggable-admin.js`, run the browser
+  tests (`tests/myapp/test_draggable_e2e.py`).
+- After any change to a write path, do a deep run of the fuzz test
+  (`tests/myapp/test_fuzz.py`).
 
 All test classes in `tests/myapp/tests.py` derive from `TreeTestCase`, whose
 `tearDown()` runs `check_tree()` on every tree model and database: each test
 must leave valid trees behind. Classes that break trees on purpose set
 `check_trees = False`. The check lives in `TreeCheckMixin`; a
 `TransactionTestCase` class mixes it in (`SaveAtomicityAutocommitTests`).
-
-`tests/myapp/test_fuzz.py` runs random sequences of tree writes with outdated
-instances, `update_fields` and `delay_mptt_updates()`, and reduces failures to
-minimal ones. Run it deep after any change to a write path:
-
-```
-MPTT_FUZZ_SEQUENCES=1000 tox -e py313-djmain -- myapp.test_fuzz
-```
 
 The suite uses an in-memory SQLite database (`--keepdb` is set). A second
 in-memory SQLite database (`secondary`) is configured for multi-DB tests.

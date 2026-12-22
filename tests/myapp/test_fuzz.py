@@ -10,11 +10,8 @@ leaves the other outdated; with ``fresh`` every operation loads the instances
 it uses first. A sequence is a list of plain tuples, see ``Generator``: it can
 be replayed, and is reduced to a minimal one on failure.
 
-The default run uses fixed seeds. For a deep run which collects all distinct
-failures instead of stopping at the first one::
-
-    MPTT_FUZZ_SEQUENCES=20000 MPTT_FUZZ_SEED=1 \\
-        python manage.py test myapp.test_fuzz
+The default run is short and uses fixed seeds. For deep runs see "Running the
+test suite" in ``docs/technical_details.rst``.
 """
 
 import os
