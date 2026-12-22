@@ -33,6 +33,8 @@ Please note that if you are using multi-inheritance, MPTTModel should usually be
 
 Since MPTTModel inherits from ``models.Model``, this is very important when you have "diamond-style" multiple inheritance : you inherit from two Models that both inherit from the same base class (e.g. ``models.Model``) . In that case, If MPTTModel is not the first Model, you may get errors at Model validation, like ``AttributeError: 'NoneType' object has no attribute 'name'``.
 
+.. _parent-field:
+
 The parent field
 ================
 

@@ -379,6 +379,15 @@ class TreeManager(models.Manager.from_queryset(TreeQuerySet)):
             next to a non-root node; those nodes end up somewhere among
             their siblings.
 
+        Databases:
+            The trees are rebuilt in the database of this manager. If you
+            write to another one inside the block, its trees stay broken.
+            Bind a manager to that database and use it for everything::
+
+                nodes = MyNode.objects.db_manager("other")
+                with nodes.delay_mptt_updates():
+                    nodes.get(name="a").move_to(nodes.get(name="b"))
+
         Transactions:
             This doesn't enforce any transactional behavior.  You should wrap
             this in a transaction to ensure database consistency.

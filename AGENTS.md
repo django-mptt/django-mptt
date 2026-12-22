@@ -332,6 +332,10 @@ models, deliberately: projects rely on it to hide nodes.
   `using` only if a router would pick another database, as overrides of
   `save()` may not accept it. A target instance from another database is
   refused by Django's relation check, before anything is committed.
+- **`delay_mptt_updates()` and other databases** — Known, deliberately not fixed
+  but documented (docstring, "What can break a tree"): only tree ids are
+  tracked, without the database, and the rebuild uses the manager's. Nobody has
+  reported it, and `db_manager("other")` works.
 - **`on_delete=SET_NULL` on the parent field** — Breaks the tree when a node
   with children is deleted. Not fixable in `delete()`: `QuerySet.delete()` and
   cascades from other models don't call it (with `CASCADE` they only leave
