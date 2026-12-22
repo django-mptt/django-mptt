@@ -56,27 +56,16 @@ risky. See `README.rst` and `docs/models.rst` for the documented caveats.
   enable new default rules and break CI on main. Run `uvx ruff check` (latest)
   and keep the pre-commit ruff rev in sync.
 
-## Test command
+## Tests
 
-```
-tox -e py313-djmain
-```
+The commands (whole suite, single classes, browser tests, deep fuzz run) are in
+`docs/technical_details.rst`, "Running the test suite"; keep them there only.
 
-Run a single test class:
-
-```
-tox -e py313-djmain -- -k OrderedInsertionSortingTestCase
-```
-
-Browser tests for the draggable admin's JavaScript
-(`tests/myapp/test_draggable_e2e.py`, Playwright with Chromium; skipped in the
-other environments because Playwright isn't installed there):
-
-```
-tox -e e2e
-```
-
-Run them after any change to `mptt/static/mptt/draggable-admin.js`.
+- Default environment: `tox -e py313-djmain`.
+- After any change to `mptt/static/mptt/draggable-admin.js`, run the browser
+  tests (`tests/myapp/test_draggable_e2e.py`).
+- After any change to a write path, do a deep run of the fuzz test
+  (`tests/myapp/test_fuzz.py`).
 
 All test classes in `tests/myapp/tests.py` derive from `TreeTestCase`, whose
 `tearDown()` runs `check_tree()` on every tree model and database: each test
@@ -102,8 +91,13 @@ Key invariants:
 - `tree_id` groups root nodes; a whole subtree shares a tree_id.
 - `_mptt_cached_fields` (populated in `__init__` and refreshed after `save()`)
   stores the pre-save values of `parent` and all `order_insertion_by` fields.
-  If these are stale relative to the DB, any save that triggers a move will
-  corrupt the tree.
+  They only tell `save()` _whether_ the user wants a move. Where the node is
+  now (tree fields, old parent) always comes from the database, for the node,
+  the new parent and the target, also inside `delay_mptt_updates()`. Never
+  decide that by the instances, all of them may be outdated.
+- Inside `delay_mptt_updates()` the parent links and `tree_id` are always right
+  in the database (a tree's nodes share it, only one root has it); lft, rght
+  and level aren't until the rebuild.
 
 `@delegate_manager` routes decorated methods to `_base_manager` when set.
 For MTI (multi-table inheritance) models it is the tree model's
@@ -158,7 +152,7 @@ models, deliberately: projects rely on it to hide nodes.
   `order_insertion_by` field, stale in-memory `tree_id` values caused
   `_make_sibling_of_root_node` to operate on the wrong DB row. Fixed by
   refreshing the four MPTT tree fields from the DB before the repositioning
-  move (skipped inside `delay_mptt_updates()`).
+  move.
 - **`save(using=...)`/`delete(using=...)` ignoring the specified DB (#685)** —
   `_get_connection()` always went through the router (returning "default").
   Fixed: `_get_connection()` now uses `self._db` when set; `save()`, `delete()`,
@@ -282,6 +276,34 @@ models, deliberately: projects rely on it to hide nodes.
   saves afterwards, when `save()` no longer sees a change, so `_move_node()`
   sets `_mptt_parent_moved` to have the parent written. This is the minimum
   for integrity with outdated instances; the worst case is a lost update.
+  Two gaps closed later: a move takes the old parent from the database,
+  reloaded with the tree fields (`_mptt_cached_fields` may say root for what
+  is a child by now, and `_move_node()` picks the SQL by that). Only for the
+  node itself (`own_fields`), the new parent may have an unsaved parent of its
+  own. And `update_fields` with an order field but no parent gets the parent
+  added when the node moves.
+- **Outdated instances in the other write paths** — Found by
+  `tests/myapp/test_fuzz.py`; this was the last round, fix the cause and not
+  the symptom if it finds more.
+  - `_move_node_delayed()` writes parent and tree fields of the moved node
+    itself, plus its descendants' `tree_id`, and refuses moves below itself
+    by the parent links. It used to set them in memory for Django's `save()`
+    to write, so every save inside the block had to write the tree fields,
+    outdated ones included. Now saves there leave them out as well.
+  - `save()` had a second implementation for root to child inside the block,
+    which also closed the `tree_id` gap. Removed, `_move_root_node()` leaves
+    that gap too and it's cosmetic.
+  - `_stored_position()` reloads the target's parent for `left` and `right`,
+    and puts an unsaved change back afterwards, or it would be lost.
+  - `_post_insert_update_cached_parent_right()` only updates instances in
+    memory and never raises. It raised `InvalidMove` for cycles in memory,
+    which says nothing about the stored tree. It skips the written node.
+  - A `save()` that moves the node leaves the tree fields out of Django's
+    `UPDATE` too, so for existing nodes only the tree SQL writes them.
+  - An insert failing inside `delay_mptt_updates()` (e.g. a unique constraint)
+    has no tree SQL and so no transaction which restores the instance; `save()`
+    removes the `_mptt_insert_prepared` it has set itself. Not the one from
+    `insert_node(save=False)`: the space made there is still in the tree.
 - **`drilldown_tree_for_node` with an unknown model** — `apps.get_model()`
   raises `LookupError`, never returns `None`, so the `TemplateSyntaxError`
   check was dead; a malformed `app.Model.field` spec raised `ValueError`.
@@ -306,8 +328,8 @@ remains out of scope.
 
 - `TreeManager.move_node()` (and therefore `move_to()`) now reloads the tree
   fields of node and target, plus the node's parent and its
-  `_mptt_cached_fields` entry, before moving (skipped inside
-  `delay_mptt_updates()`). Regression tests: `StaleInstanceMoveTests`.
+  `_mptt_cached_fields` entry, before moving. Regression tests:
+  `StaleInstanceMoveTests`.
   After the move it reloads the target again (one query, before
   `node_moved`): the move shifts the target's rght (new parent) or lft/rght
   (sibling), and `get_children()` of an apparent leaf doesn't query. Not
@@ -319,7 +341,7 @@ remains out of scope.
   only marked the destination tree as modified, so the old tree was never
   rebuilt. `_move_node()` now tracks the old tree_id too. Moves inside
   `delay_mptt_updates()` only rewrite the moved node, so
-  `_move_descendants_to_tree()` gives its descendants the new tree_id (found
+  `_move_node_delayed()` gives its descendants the new tree_id (found
   through parent links, lft/rght can't be trusted while tracking); otherwise
   the per-tree partial rebuilds find them in neither tree. The tests asserting
   `rght = 6` were updated to the correct `4`.

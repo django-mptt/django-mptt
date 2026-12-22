@@ -1260,12 +1260,12 @@ class DelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_node_same_tree(self):
-        with self.assertNumQueries(10), ConcreteModel.objects.delay_mptt_updates():
-            with self.assertNumQueries(5):
+        with self.assertNumQueries(11), ConcreteModel.objects.delay_mptt_updates():
+            with self.assertNumQueries(6):
                 # 2 queries for the transaction around the tree writes (#871),
+                # 1 to reload the stored positions of the node and its new parent
                 # 1 query to find descendants to take along
-                # 1 query to ensure target fields aren't stale
-                # 1 update query
+                # 1 for its new place, 1 for the user's fields
                 self.c.parent = self.b
                 self.c.save()
             # query 3 here:
@@ -1293,13 +1293,12 @@ class DelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_node_different_tree(self):
-        with self.assertNumQueries(10), ConcreteModel.objects.delay_mptt_updates():
-            with self.assertNumQueries(5):
+        with self.assertNumQueries(11), ConcreteModel.objects.delay_mptt_updates():
+            with self.assertNumQueries(6):
                 # 2 queries for the transaction around the tree writes (#871),
+                # 1 to reload the stored positions of the node and its new parent
                 # 1 query to find descendants to take along
-                # 2 queries here:
-                #  1. update the node
-                #  2. collapse old tree since it is now empty.
+                # 1 for its new place, 1 for the user's fields
                 self.d.parent = self.c
                 self.d.save()
             # query 3 here:
@@ -1310,7 +1309,7 @@ class DelayedUpdatesTestCase(TreeTestCase):
                     2 1 1 1 2 3
                     3 1 1 1 4 5
                     4 3 1 2 5 6
-                    5 - 2 0 1 2
+                    5 - 3 0 1 2
                 """,
             )
             # the other 4 queries are the partial rebuild
@@ -1322,19 +1321,19 @@ class DelayedUpdatesTestCase(TreeTestCase):
             2 1 1 1 2 3
             3 1 1 1 4 7
             4 3 1 2 5 6
-            5 - 2 0 1 2
+            5 - 3 0 1 2
         """,
         )
 
     def test_move_node_to_root(self):
-        with self.assertNumQueries(11), ConcreteModel.objects.delay_mptt_updates():
-            with self.assertNumQueries(6):
+        with self.assertNumQueries(13), ConcreteModel.objects.delay_mptt_updates():
+            with self.assertNumQueries(8):
                 # 2 queries for the transaction around the tree writes (#871),
+                # 1 to reload the stored position of the node
+                # 1 to find the root it goes next to
                 # 1 query to find descendants to take along
-                # 3 queries here!
-                #   1. find the next tree_id to move to
-                #   2. update the tree_id on all nodes to the right of that
-                #   3. update tree fields on self.c
+                # 1 to update the tree_id on all nodes to the right of that
+                # 1 for its new place, 1 for the user's fields
                 self.c.parent = None
                 self.c.save()
             # 4th query here:
@@ -1361,13 +1360,12 @@ class DelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_root_to_child(self):
-        with self.assertNumQueries(10), ConcreteModel.objects.delay_mptt_updates():
-            with self.assertNumQueries(5):
+        with self.assertNumQueries(11), ConcreteModel.objects.delay_mptt_updates():
+            with self.assertNumQueries(6):
                 # 2 queries for the transaction around the tree writes (#871),
+                # 1 to reload the stored positions of the node and its new parent
                 # 1 query to find descendants to take along
-                # 2 queries here:
-                #  1. update the node
-                #  2. collapse old tree since it is now empty.
+                # 1 for its new place, 1 for the user's fields
                 self.d.parent = self.c
                 self.d.save()
             # query 3 here:
@@ -1378,7 +1376,7 @@ class DelayedUpdatesTestCase(TreeTestCase):
                     2 1 1 1 2 3
                     3 1 1 1 4 5
                     4 3 1 2 5 6
-                    5 - 2 0 1 2
+                    5 - 3 0 1 2
                 """,
             )
             # the remaining 4 queries are the partial rebuild.
@@ -1390,7 +1388,7 @@ class DelayedUpdatesTestCase(TreeTestCase):
             2 1 1 1 2 3
             3 1 1 1 4 7
             4 3 1 2 5 6
-            5 - 2 0 1 2
+            5 - 3 0 1 2
         """,
         )
 
@@ -1634,9 +1632,9 @@ class OrderedInsertionDelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_node_same_tree(self):
-        with self.assertNumQueries(6), OrderedInsertion.objects.delay_mptt_updates():
-            with self.assertNumQueries(1):
-                # 1 update query
+        with self.assertNumQueries(7), OrderedInsertion.objects.delay_mptt_updates():
+            with self.assertNumQueries(2):
+                # 1 to get the stored tree_id, 1 update query
                 self.e.name = "before d"
                 self.e.save()
             # query 2 here:
@@ -1664,13 +1662,13 @@ class OrderedInsertionDelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_node_different_tree(self):
-        with self.assertNumQueries(10), OrderedInsertion.objects.delay_mptt_updates():
-            with self.assertNumQueries(5):
+        with self.assertNumQueries(13), OrderedInsertion.objects.delay_mptt_updates():
+            with self.assertNumQueries(8):
                 # 2 queries for the transaction around the tree writes (#871),
+                # 1 to reload the stored positions of the node and its new parent
+                # 2 to find the new sibling and its parent
                 # 1 query to find descendants to take along
-                # 2 queries here:
-                #  1. update the node
-                #  2. collapse old tree since it is now empty.
+                # 1 for its new place, 1 for the user's fields
                 self.f.parent = self.c
                 self.f.name = "dd"
                 self.f.save()
@@ -1680,9 +1678,9 @@ class OrderedInsertionDelayedUpdatesTestCase(TreeTestCase):
                 """
                     1 - 1 0 1 6
                     2 1 1 1 2 3
-                    4 1 1 1 2 3
                     3 1 1 1 4 5
-                    5 - 2 0 1 2
+                    4 1 1 1 4 5
+                    5 - 3 0 1 2
                 """,
             )
             # the remaining 4 queries are the partial rebuild
@@ -1694,19 +1692,19 @@ class OrderedInsertionDelayedUpdatesTestCase(TreeTestCase):
             2 1 1 1 2 3
             4 1 1 1 4 5
             3 1 1 1 6 7
-            5 - 2 0 1 2
+            5 - 3 0 1 2
         """,
         )
 
     def test_move_node_to_root(self):
-        with self.assertNumQueries(11), OrderedInsertion.objects.delay_mptt_updates():
-            with self.assertNumQueries(6):
+        with self.assertNumQueries(13), OrderedInsertion.objects.delay_mptt_updates():
+            with self.assertNumQueries(8):
                 # 2 queries for the transaction around the tree writes (#871),
+                # 1 to reload the stored position of the node
+                # 1 to find the root it goes next to
                 # 1 query to find descendants to take along
-                # 3 queries here!
-                #   1. find the next tree_id to move to
-                #   2. update the tree_id on all nodes to the right of that
-                #   3. update tree fields on self.c
+                # 1 to update the tree_id on all nodes to the right of that
+                # 1 for its new place, 1 for the user's fields
                 self.e.parent = None
                 self.e.save()
             # query 4 here:
@@ -1733,13 +1731,13 @@ class OrderedInsertionDelayedUpdatesTestCase(TreeTestCase):
         )
 
     def test_move_root_to_child(self):
-        with self.assertNumQueries(10), OrderedInsertion.objects.delay_mptt_updates():
-            with self.assertNumQueries(5):
+        with self.assertNumQueries(12), OrderedInsertion.objects.delay_mptt_updates():
+            with self.assertNumQueries(7):
                 # 2 queries for the transaction around the tree writes (#871),
+                # 1 to reload the stored positions of the node and its new parent
+                # 1 to find the new sibling
                 # 1 query to find descendants to take along
-                # 2 queries here:
-                #  1. update the node
-                #  2. collapse old tree since it is now empty.
+                # 1 for its new place, 1 for the user's fields
                 self.f.parent = self.e
                 self.f.save()
             # query 3 here:
@@ -1750,7 +1748,7 @@ class OrderedInsertionDelayedUpdatesTestCase(TreeTestCase):
                     2 1 1 1 2 3
                     3 1 1 1 4 5
                     4 3 1 2 5 6
-                    5 - 2 0 1 2
+                    5 - 3 0 1 2
                 """,
             )
             # the remaining 4 queries are the partial rebuild.
@@ -1762,7 +1760,7 @@ class OrderedInsertionDelayedUpdatesTestCase(TreeTestCase):
             2 1 1 1 2 3
             3 1 1 1 4 7
             4 3 1 2 5 6
-            5 - 2 0 1 2
+            5 - 3 0 1 2
         """,
         )
 
@@ -5536,6 +5534,52 @@ class SaveAtomicityTests(TreeTestCase):
             get_tree_details([node]), get_tree_details([Genre.objects.get(pk=node.pk)])
         )
 
+    def test_retry_insert_failed_in_delay_mptt_updates(self):
+        # Without tree SQL there's no transaction to restore the instance.
+        node = Genre(name="a1", parent=self.get("a"))
+        with (
+            Genre.objects.delay_mptt_updates(),
+            self.assertRaises(IntegrityError),
+            transaction.atomic(),
+        ):
+            node.save()
+        Genre.objects.create(name="a3", parent=self.get("a"))
+
+        node.name = "a4"
+        node.save()
+        self.assertTreeEqual(
+            self.named_tree(),
+            """
+            a - 1 0 1 10
+            a1 a 1 1 2 3
+            a2 a 1 1 4 5
+            a3 a 1 1 6 7
+            a4 a 1 1 8 9
+            b - 2 0 1 4
+            b1 b 2 1 2 3
+            c - 3 0 1 2""",
+        )
+
+    def test_retry_prepared_insert_after_integrity_error(self):
+        # insert_node() has made space already, the retry must not do it again.
+        node = Genre.objects.insert_node(Genre(name="a1"), self.get("a"))
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            node.save()
+
+        node.name = "a3"
+        node.save()
+        self.assertTreeEqual(
+            self.named_tree(),
+            """
+            a - 1 0 1 8
+            a1 a 1 1 2 3
+            a2 a 1 1 4 5
+            a3 a 1 1 6 7
+            b - 2 0 1 4
+            b1 b 2 1 2 3
+            c - 3 0 1 2""",
+        )
+
     def test_plain_save_after_failed_move_to(self):
         a2 = self.get("a2")
         with failing_save(Genre), self.assertRaises(SaveFailed):
@@ -5564,7 +5608,7 @@ class SaveAtomicityTests(TreeTestCase):
             b a1 1 2 3 6
             b1 b 1 3 4 5
             a2 a 1 1 8 9
-            c - 2 0 1 2""",
+            c - 3 0 1 2""",
         )
 
     def test_insert_node_save_rolled_back(self):
@@ -5846,3 +5890,218 @@ class ParentWrittenWithMoveTests(TreeTestCase):
         x.parent = self.get(self.b)
         x.save(update_fields=["parent"])
         self.assertXBelow(self.b)
+
+    def test_update_fields_with_parent_moves_delayed(self):
+        for new_parent in (None, self.b):  # child to root, root to child
+            with Genre.objects.delay_mptt_updates():
+                x = self.get(self.x)
+                x.parent = new_parent and self.get(new_parent)
+                x.save(update_fields=["parent"])
+            self.assertEqual(Genre.objects.check_tree(), [])
+        self.assertXBelow(self.b)
+
+    def test_reparent_root_moved_below_a_node_elsewhere(self):
+        # The outdated instance is a root in memory and a child in the
+        # database: the gap in the old tree has to be closed.
+        c = Genre.objects.create(name="c")
+        outdated = self.get(c)
+        c.move_to(self.get(self.a), "first-child")
+        outdated.parent = self.get(self.b)
+        outdated.save()
+        self.assertTreeEqual(
+            Genre.objects.all(),
+            f"""
+            {self.a.pk} - 1 0 1 4
+            {self.x.pk} {self.a.pk} 1 1 2 3
+            {self.b.pk} - 2 0 1 4
+            {c.pk} {self.b.pk} 2 1 2 3""",
+        )
+
+    def test_move_below_outdated_instance_of_itself(self):
+        # The outdated instance is still a root in memory, only its reloaded
+        # position shows that the move is invalid.
+        c = Genre.objects.create(name="c")
+        outdated = self.get(c)
+        c.move_to(self.get(self.a))
+        c.parent = outdated
+        with self.assertRaises(InvalidMove):
+            c.save()
+
+    def test_move_keeps_unsaved_parent_of_new_parent(self):
+        # Reloading the new parent before the move must not touch its own
+        # parent, which may have been changed but not saved yet.
+        b = self.get(self.b)
+        b.parent = self.get(self.a)
+        x = self.get(self.x)
+        x.parent = b
+        x.save()
+        self.assertEqual(b.parent_id, self.a.pk)
+        self.assertXBelow(self.b)
+
+
+class OutdatedInstanceTests(TreeTestCase):
+    """
+    Tree writes go by the stored position and parent of all nodes involved,
+    not by the instances', also inside ``delay_mptt_updates()``.
+    """
+
+    def setUp(self):
+        self.a = Genre.objects.create(name="a")
+        self.b = Genre.objects.create(name="b", parent=self.a)
+        self.c = Genre.objects.create(name="c")
+
+    def get(self, node):
+        return Genre.objects.get(pk=node.pk)
+
+    def assertParent(self, node, parent):
+        self.assertEqual(self.get(node).parent_id, parent and parent.pk)
+        self.assertEqual(Genre.objects.check_tree(), [])
+
+    def place_left(self, target):
+        """Puts nodes left of ``target`` using all methods for that."""
+        self.get(self.c).move_to(target, "left")
+        yield self.c
+        yield Genre.objects.insert_node(Genre(name="x"), target, "left", save=True)
+        with Genre.objects.delay_mptt_updates():
+            node = Genre.objects.create(name="y")
+            node.move_to(target, "left")
+        yield node
+
+    def test_next_to_target_moved_elsewhere(self):
+        outdated = self.get(self.b)
+        self.get(self.b).move_to(None)
+        for node in self.place_left(outdated):
+            self.assertParent(node, None)
+
+    def test_next_to_target_with_unsaved_parent(self):
+        target = self.get(self.b)
+        target.parent = self.get(self.c)
+        for node in self.place_left(target):
+            self.assertParent(node, self.a)
+            self.assertEqual(target.parent_id, self.c.pk)
+
+        # The change is still pending, saving the target carries it out. (c
+        # is next to the target by now, so this isn't a move below itself.)
+        target.save()
+        self.assertParent(target, self.c)
+
+    def test_delayed_save_keeps_stored_position(self):
+        a, b = self.get(self.a), self.get(self.b)
+        Genre.objects.create(name="a1", parent=self.get(self.a))
+        self.get(self.b).move_to(self.get(self.c))
+        with Genre.objects.delay_mptt_updates():
+            for node in (a, b):
+                node.name += " renamed"
+                node.save()
+        self.assertParent(self.a, None)
+        self.assertParent(self.b, self.c)
+        self.assertEqual(self.get(self.b).name, "b renamed")
+
+    def test_delayed_move_of_outdated_instance(self):
+        for move in (
+            lambda node, parent: node.move_to(parent),
+            lambda node, parent: (setattr(node, "parent", parent), node.save()),
+        ):
+            outdated = self.get(self.b)
+            self.get(self.b).move_to(None)
+            with Genre.objects.delay_mptt_updates():
+                move(outdated, self.get(self.c))
+            self.assertParent(self.b, self.c)
+            self.get(self.b).move_to(self.get(self.a))
+
+    def test_delayed_move_next_to_own_child(self):
+        with (
+            self.assertRaises(InvalidMove),
+            transaction.atomic(),
+            Genre.objects.delay_mptt_updates(),
+        ):
+            self.get(self.a).move_to(self.get(self.b), "left")
+
+    def test_move_below_former_child(self):
+        # b's cached parent is the moved instance itself, which must not be
+        # updated as an ancestor of itself.
+        a, b = self.get(self.a), self.get(self.b)
+        b.parent = a
+        self.get(self.b).move_to(None)
+        a.parent = b
+        a.save()
+        self.assertParent(a, self.b)
+        self.assertEqual((a.lft, a.rght), (2, 3))
+
+    def test_unsaved_parents_in_memory_do_not_fail_writes(self):
+        # A cycle of unsaved parents in memory, the stored tree is fine.
+        a, b = self.get(self.a), self.get(self.b)
+        b.parent = a
+        a.parent = b
+        node = Genre.objects.create(name="x", parent=b)
+        self.assertParent(node, self.b)
+        node.delete()
+        self.assertParent(self.b, self.a)
+
+    def test_deleted_parent_in_memory_does_not_fail_delete(self):
+        a, b = self.get(self.a), self.get(self.b)
+        self.get(self.b).move_to(None)
+        b.parent = a
+        a.delete()
+        b.delete()
+        self.assertFalse(Genre.objects.filter(pk=self.b.pk).exists())
+
+
+class ParentWrittenWithOrderedMoveTests(TreeTestCase):
+    """
+    Like ``ParentWrittenWithMoveTests``, for moves caused by a changed
+    ``order_insertion_by`` field.
+    """
+
+    def setUp(self):
+        self.a = OrderedInsertion.objects.create(name="a")
+        self.b = OrderedInsertion.objects.create(name="b")
+        self.x = OrderedInsertion.objects.create(name="x")
+
+    def get(self, node):
+        return OrderedInsertion.objects.get(pk=node.pk)
+
+    def test_rename_root_moved_below_a_node_elsewhere(self):
+        # Used to renumber the whole tree the node is in by now, and to
+        # write parent=None for a node inside of it.
+        outdated = self.get(self.x)
+        self.x.parent = self.get(self.a)
+        self.x.save()
+        outdated.name = "aa"
+        outdated.save()
+        self.assertEqual(OrderedInsertion.objects.check_tree(), [])
+        self.assertEqual(
+            [node.name for node in OrderedInsertion.objects.root_nodes()],
+            ["a", "aa", "b"],
+        )
+
+    def test_rename_after_refresh(self):
+        # Used to raise InvalidMove.
+        x = self.get(self.x)
+        self.x.parent = self.get(self.a)
+        self.x.save()
+        x.refresh_from_db()
+        x.name = "renamed"
+        x.save()
+        self.assertEqual(self.get(x).parent_id, self.a.pk)
+        self.assertEqual(self.get(x).name, "renamed")
+
+    def move_and_save_name(self):
+        x = self.get(self.x)
+        x.parent = self.get(self.b)
+        x.name = "renamed"
+        x.save(update_fields=["name"])
+
+    def assertXBelowB(self):
+        x = self.get(self.x)
+        self.assertEqual((x.name, x.parent_id), ("renamed", self.b.pk))
+        self.assertEqual(OrderedInsertion.objects.check_tree(), [])
+
+    def test_update_fields_with_order_field_writes_parent(self):
+        self.move_and_save_name()
+        self.assertXBelowB()
+
+    def test_update_fields_with_order_field_writes_parent_delayed(self):
+        with OrderedInsertion.objects.delay_mptt_updates():
+            self.move_and_save_name()
+        self.assertXBelowB()

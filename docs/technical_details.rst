@@ -207,8 +207,46 @@ changing the parent of a node which may have been moved since it was loaded.
 Running the test suite
 ======================
 
-The ``mptt.tests`` package is set up as a project which holds a test
-settings module and defines models for use in testing MPTT. You can run
-the tests from the command-line using the ``manage.py`` script::
+The ``tests`` directory is a Django project whose ``myapp`` app has the tests
+and the models they use. The tests run on an in-memory SQLite database. Use
+`tox`_ to run them; ``tox --listenvs`` shows the available combinations of
+Python and Django versions::
 
-   python manage.py test
+    tox -e py313-djmain
+
+Arguments after ``--`` are passed on to Django's ``test`` command, e.g. to run
+a single test class::
+
+    tox -e py313-djmain -- myapp.tests.OrderedInsertionSortingTestCase
+
+The browser tests for the JavaScript of the draggable admin need Playwright
+and Chromium, which this environment installs. They are skipped in the others::
+
+    tox -e e2e
+
+.. _`tox`: https://tox.wiki/
+
+Fuzz test
+---------
+
+``tests/myapp/test_fuzz.py`` runs random sequences of inserts, moves, saves
+and deletes, also with outdated instances and inside
+``delay_mptt_updates()``, and checks the tree after each step. A failing
+sequence is reduced to a minimal one before it is reported.
+
+The normal test run, also in CI, only includes a few sequences, always the
+same ones. After changing code which writes to the tree, do a deep run, which
+takes about ten minutes::
+
+    MPTT_FUZZ_SEQUENCES=1000 tox -e py313-djmain -- myapp.test_fuzz
+
+``MPTT_FUZZ_SEQUENCES``
+    The number of sequences for each combination of test and model. If it is
+    set, all distinct failures are collected instead of stopping at the first
+    one.
+
+``MPTT_FUZZ_SEED``
+    The seed of the first sequence, 0 by default; the following sequences
+    count up from it. Set it to try other sequences than in the last run, or,
+    together with ``MPTT_FUZZ_SEQUENCES=1``, to the seed from a failure report
+    to repeat that sequence.
